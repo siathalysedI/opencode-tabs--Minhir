@@ -3,7 +3,11 @@ import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { describe, expect, it, vi } from "vitest";
 import { TabItem } from "../components/TabItem.jsx";
-import { persistedTabs, tabStorageKey } from "../persistence.js";
+import {
+  persistedTabs,
+  tabStorageKey,
+  terminalInstanceID,
+} from "../persistence.js";
 import type { Tab } from "../tabs.js";
 import { SessionTabs } from "./SessionTabs.jsx";
 
@@ -23,7 +27,10 @@ function createApi({
   projectCurrent?: ReturnType<typeof vi.fn>;
   registerLayer?: ReturnType<typeof vi.fn>;
 } = {}) {
-  const key = tabStorageKey({ projectID: "project-one", path: "" });
+  const key = tabStorageKey(
+    { projectID: "project-one", path: "" },
+    terminalInstanceID(),
+  );
   const storage = new Map<string, unknown>([[key, persistedTabs(tabs)]]);
   const sessions = new Map(
     tabs.map((tab) => [tab.sessionID, { id: tab.sessionID, title: tab.title }]),

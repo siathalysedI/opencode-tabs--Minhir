@@ -6,6 +6,7 @@ import {
   parsePersistedTabs,
   persistedTabs,
   tabStorageKey,
+  terminalInstanceID,
 } from "../persistence.js";
 import { createSessionTabsController } from "./sessionTabsController.js";
 
@@ -98,7 +99,10 @@ function deferred<T>() {
 
 describe("session tabs controller", () => {
   it("selects an edge tab when no tab is active", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,
@@ -148,7 +152,10 @@ describe("session tabs controller", () => {
   });
 
   it("wraps next navigation from the last tab to the first", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,
@@ -192,7 +199,10 @@ describe("session tabs controller", () => {
   });
 
   it("wraps previous navigation from the first tab to the last", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,
@@ -236,7 +246,10 @@ describe("session tabs controller", () => {
   });
 
   it("rejects navigation with one tab and closes the active visual tab", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,
@@ -427,7 +440,10 @@ describe("session tabs controller", () => {
   });
 
   it("does not resolve the current root again after persistence restores", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>();
     const projectLookup = deferred<{ data: { id: string } }>();
     const sessionGet = vi.fn(async () => ({
@@ -466,7 +482,10 @@ describe("session tabs controller", () => {
   });
 
   it("does not reopen a tab closed while its root is resolving", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,
@@ -568,7 +587,10 @@ describe("session tabs controller", () => {
   });
 
   it("does not restore a tab deleted while validation is pending", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
     const storage = new Map<string, unknown>([
       [
         key,

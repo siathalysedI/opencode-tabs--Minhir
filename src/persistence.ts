@@ -35,12 +35,29 @@ export function tabScope({
   };
 }
 
-export function tabStorageKey(scope: TabScope): string {
+export function tabStorageKey(scope: TabScope, instance: string): string {
   return [
     `${PROJECT_NAME}:tabs:v${PERSISTENCE_VERSION}`,
     encodeURIComponent(scope.projectID),
     encodeURIComponent(scope.path),
+    encodeURIComponent(instance),
   ].join(":");
+}
+
+// One TUI per terminal: instances sharing a project must not share tabs.
+export function terminalInstanceID(
+  env: NodeJS.ProcessEnv = process.env,
+  pid: number = process.pid,
+): string {
+  return (
+    env.TERM_SESSION_ID ||
+    env.ITERM_SESSION_ID ||
+    env.KITTY_WINDOW_ID ||
+    env.WEZTERM_PANE ||
+    env.TMUX_PANE ||
+    env.DMUX_PANE_ID ||
+    `pid-${pid}`
+  );
 }
 
 export function parsePersistedTabs(value: unknown): Tab[] {
@@ -180,6 +197,7 @@ function createTabStorage(api: TuiPluginApi) {
         setStorage({
           key: tabStorageKey(
             tabScope({ projectID: result.data.id, worktree, directory }),
+            terminalInstanceID(),
           ),
           directory,
         });

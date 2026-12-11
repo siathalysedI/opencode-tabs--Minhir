@@ -8,6 +8,7 @@ import {
   persistedTabs,
   tabScope,
   tabStorageKey,
+  terminalInstanceID,
 } from "./persistence.js";
 import { openTab, type Tab } from "./tabs.js";
 
@@ -47,10 +48,27 @@ describe("persistence format", () => {
     ).toEqual([tab("one", "First"), tab("three", "Third")]);
   });
 
-  it("uses the project and relative path as the storage scope", () => {
+  it("uses the project, relative path and terminal instance as the storage scope", () => {
     expect(
-      tabStorageKey({ projectID: "project:one", path: "packages/api" }),
-    ).toBe("opencode-tabs:tabs:v1:project%3Aone:packages%2Fapi");
+      tabStorageKey(
+        { projectID: "project:one", path: "packages/api" },
+        "term-a",
+      ),
+    ).toBe("opencode-tabs:tabs:v1:project%3Aone:packages%2Fapi:term-a");
+  });
+
+  it("isolates the same project across terminal instances", () => {
+    const scope = { projectID: "project-one", path: "" };
+    expect(tabStorageKey(scope, "term-a")).not.toBe(
+      tabStorageKey(scope, "term-b"),
+    );
+  });
+
+  it("derives the instance from the terminal, falling back to the pid", () => {
+    expect(terminalInstanceID({ TERM_SESSION_ID: "term-1" }, 1)).toBe("term-1");
+    expect(terminalInstanceID({ TMUX_PANE: "%2" }, 1)).toBe("%2");
+    expect(terminalInstanceID({ DMUX_PANE_ID: "pane-3" }, 1)).toBe("pane-3");
+    expect(terminalInstanceID({}, 42)).toBe("pid-42");
   });
 
   it("matches OpenCode's project-relative session path", () => {
@@ -122,10 +140,12 @@ function mountPersistence(api: TuiPluginApi) {
 }
 
 describe("tab persistence", () => {
+  const instance = terminalInstanceID();
+
   it("keeps project and path from the initial resolved launch scope", async () => {
     const projectID = "project-one";
-    const keyA = tabStorageKey({ projectID, path: "packages/a" });
-    const keyB = tabStorageKey({ projectID, path: "packages/b" });
+    const keyA = tabStorageKey({ projectID, path: "packages/a" }, instance);
+    const keyB = tabStorageKey({ projectID, path: "packages/b" }, instance);
     const storage = new Map<string, unknown>([
       [keyA, persistedTabs([tab("a-one")])],
       [keyB, persistedTabs([tab("b-one")])],
@@ -180,7 +200,7 @@ describe("tab persistence", () => {
   });
 
   it("drops only restored tabs confirmed missing by the current server", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
     const storage = new Map<string, unknown>([
       [
         key,
@@ -236,7 +256,7 @@ describe("tab persistence", () => {
   });
 
   it("merges visits and closes made while restored tabs validate", async () => {
-    const key = tabStorageKey({ projectID: "project-one", path: "" });
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
     const storage = new Map<string, unknown>([
       [key, persistedTabs([tab("current"), tab("restored")])],
     ]);
