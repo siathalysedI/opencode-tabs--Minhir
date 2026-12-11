@@ -12,17 +12,14 @@ Session tabs for the OpenCode TUI.
 
 ## Install
 
-For the current project:
+With OpenCode v2:
 
 ```sh
-opencode plugin opencode-tabs
+opencode plugin add opencode-tabs
 ```
 
-Or globally:
-
-```sh
-opencode plugin opencode-tabs --global
-```
+`opencode plugin add` installs the plugin and adds it to the global
+configuration.
 
 Or, add the package directly to `.opencode/tui.json`:
 
@@ -33,7 +30,33 @@ Or, add the package directly to `.opencode/tui.json`:
 }
 ```
 
-Restart OpenCode after the installation.
+The TUI reloads plugin configuration; run `/reload` if the tab bar does not
+appear.
+
+## Disable OpenCode's built-in tabs
+
+OpenCode v2 ships its own tab handling. This plugin renders and manages its own
+tab strip, so disable the built-in tabs to avoid two competing tab layers:
+
+```json
+{
+  "tabs": {
+    "mode": "off"
+  }
+}
+```
+
+This setting belongs in the CLI settings file (`~/.config/opencode/cli.json` or
+`$XDG_CONFIG_HOME/opencode/cli.json`), not in `opencode.json(c)`.
+
+## Multiple terminals
+
+Each TUI instance keeps its own tab list. Two terminals opened on the same
+project do not share tabs: opening or closing a tab in one terminal leaves the
+other untouched. The instance is identified by the terminal session
+(`TERM_SESSION_ID`, `ITERM_SESSION_ID`, `KITTY_WINDOW_ID`, `WEZTERM_PANE`,
+`TMUX_PANE`, `DMUX_PANE_ID`), falling back to the process id when none of those is
+available.
 
 ## Keyboard navigation
 

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Keep tabs independent per terminal instance: two TUIs on the same project no
+  longer share or close each other's tabs.
+- Document OpenCode v2 installation and recommend disabling OpenCode's built-in
+  tabs.
+
 ## [0.3.0] - 2026-08-26
 
 - Close tabs with a middle-click.
