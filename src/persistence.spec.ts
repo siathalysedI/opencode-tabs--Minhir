@@ -292,4 +292,54 @@ describe("tab persistence", () => {
       dispose();
     }
   });
+
+  it("keeps two terminal instances of one project independent", async () => {
+    const scope = { projectID: "project-one", path: "" };
+    const keyA = tabStorageKey(scope, "term-a");
+    const keyB = tabStorageKey(scope, "term-b");
+    const storage = new Map<string, unknown>([
+      [keyA, persistedTabs([tab("a-one")])],
+      [keyB, persistedTabs([tab("b-one")])],
+    ]);
+    const previous = process.env.TERM_SESSION_ID;
+    process.env.TERM_SESSION_ID = "term-a";
+    const first = mountPersistence(createApi({ storage }));
+
+    try {
+      await vi.waitFor(() => expect(first.persisted.restored()).toBe(true));
+      expect(first.persisted.tabs()).toEqual([tab("a-one")]);
+
+      first.persisted.setTabs((tabs) => openTab({ tabs, tab: tab("a-two") }));
+      await vi.waitFor(() =>
+        expect(parsePersistedTabs(storage.get(keyA))).toEqual([
+          tab("a-one"),
+          tab("a-two"),
+        ]),
+      );
+      expect(parsePersistedTabs(storage.get(keyB))).toEqual([tab("b-one")]);
+
+      process.env.TERM_SESSION_ID = "term-b";
+      const second = mountPersistence(createApi({ storage }));
+      try {
+        await vi.waitFor(() => expect(second.persisted.restored()).toBe(true));
+        expect(second.persisted.tabs()).toEqual([tab("b-one")]);
+
+        second.persisted.removeTab("b-one");
+        await vi.waitFor(() =>
+          expect(parsePersistedTabs(storage.get(keyB))).toEqual([]),
+        );
+        expect(parsePersistedTabs(storage.get(keyA))).toEqual([
+          tab("a-one"),
+          tab("a-two"),
+        ]);
+        expect(first.persisted.tabs()).toEqual([tab("a-one"), tab("a-two")]);
+      } finally {
+        second.dispose();
+      }
+    } finally {
+      first.dispose();
+      if (previous === undefined) delete process.env.TERM_SESSION_ID;
+      else process.env.TERM_SESSION_ID = previous;
+    }
+  });
 });
