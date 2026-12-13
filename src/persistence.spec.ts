@@ -1,5 +1,5 @@
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
-import { createRoot, createSignal } from "solid-js";
+import type { Context } from "@opencode/plugin/tui";
+import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -11,6 +11,7 @@ import {
   terminalInstanceID,
 } from "./persistence.js";
 import { openTab, type Tab } from "./tabs.js";
+import { createStorage } from "./test/fakePlugin.js";
 
 vi.mock("solid-js", async () => {
   // @ts-expect-error Solid does not publish declarations for this runtime entry.
@@ -92,45 +93,58 @@ describe("persistence format", () => {
 
 function createApi({
   storage,
-  directory = () => "/work/project",
-  projectCurrent = vi.fn(async () => ({ data: { id: "project-one" } })),
-  sessionGet = vi.fn(async () => ({
-    data: {},
-    response: { status: 200 },
-  })),
-  localSession = () => undefined,
+  directory = "/work/project",
+  projectList = () => [{ id: "project-one", canonical: "/work/project" }],
+  projectSync = vi.fn(async () => undefined),
+  localSessions = {},
+  sessionSync = vi.fn(async () => undefined),
 }: {
-  storage: Map<string, unknown>;
-  directory?: () => string;
-  projectCurrent?: ReturnType<typeof vi.fn>;
-  sessionGet?: ReturnType<typeof vi.fn>;
-  localSession?: (sessionID: string) => unknown;
+  storage: ReturnType<typeof createStorage>;
+  directory?: string;
+  projectList?: () => Array<{ id: string; canonical: string }>;
+  projectSync?: ReturnType<typeof vi.fn>;
+  localSessions?: Record<string, { id: string; title?: string }>;
+  sessionSync?: (sessionID: string) => unknown;
 }) {
   return {
-    state: {
-      ready: true,
-      path: {
-        worktree: "/work/project",
-        get directory() {
-          return directory();
+    options: {},
+    location: { directory },
+    theme: {},
+    data: {
+      on: () => () => undefined,
+      session: {
+        list: () => Object.values(localSessions),
+        get: (sessionID: string) => localSessions[sessionID],
+        sync: async (sessionID: string) => {
+          const session = await sessionSync(sessionID);
+          if (session) {
+            localSessions[sessionID] = session as {
+              id: string;
+              title?: string;
+            };
+          }
         },
+        status: () => "idle" as const,
+        permission: { list: () => [] },
+        form: { list: () => [] },
       },
-      session: { get: localSession },
+      project: { list: projectList, sync: projectSync },
+      location: { default: () => ({ directory }) },
     },
-    client: {
-      project: { current: projectCurrent },
-      session: { get: sessionGet },
+    storage: { store: storage.store },
+    keymap: { layer: () => undefined },
+    ui: {
+      router: {
+        current: () => ({ type: "home" as const }),
+        navigate: () => undefined,
+        register: () => () => undefined,
+      },
+      slot: () => () => undefined,
     },
-    lifecycle: { signal: new AbortController().signal },
-    kv: {
-      ready: true,
-      get: (key: string) => storage.get(key),
-      set: (key: string, value: unknown) => storage.set(key, value),
-    },
-  } as unknown as TuiPluginApi;
+  } as unknown as Context;
 }
 
-function mountPersistence(api: TuiPluginApi) {
+function mountPersistence(api: Context) {
   let persisted!: ReturnType<typeof createPersistedTabs>;
   const dispose = createRoot((dispose) => {
     persisted = createPersistedTabs(api);
@@ -142,58 +156,36 @@ function mountPersistence(api: TuiPluginApi) {
 describe("tab persistence", () => {
   const instance = terminalInstanceID();
 
-  it("keeps project and path from the initial resolved launch scope", async () => {
+  it("restores and persists under the launch scope", async () => {
     const projectID = "project-one";
     const keyA = tabStorageKey({ projectID, path: "packages/a" }, instance);
     const keyB = tabStorageKey({ projectID, path: "packages/b" }, instance);
-    const storage = new Map<string, unknown>([
-      [keyA, persistedTabs([tab("a-one")])],
-      [keyB, persistedTabs([tab("b-one")])],
-    ]);
-    const [directory, setDirectory] = createSignal("/work/project/packages/a");
-    let resolveProject!: (value: { data: { id: string } }) => void;
-    const projectCurrent = vi.fn(
-      () =>
-        new Promise<{ data: { id: string } }>((resolve) => {
-          resolveProject = resolve;
-        }),
-    );
-    const sessionGet = vi.fn(async () => ({
-      data: {},
-      response: { status: 200 },
-    }));
+    const storage = createStorage({
+      [keyA]: persistedTabs([tab("a-one")]),
+      [keyB]: persistedTabs([tab("b-one")]),
+    });
+    const localSessions = { "a-one": { id: "a-one", title: "a-one" } };
     const api = createApi({
       storage,
-      directory,
-      projectCurrent,
-      sessionGet,
+      directory: "/work/project/packages/a",
+      localSessions,
     });
     const { persisted, dispose } = mountPersistence(api);
 
     try {
-      await vi.waitFor(() => expect(projectCurrent).toHaveBeenCalledOnce());
-      setDirectory("/work/project/packages/b");
-      resolveProject({ data: { id: projectID } });
-
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
       expect(persisted.tabs()).toEqual([tab("a-one")]);
-      expect(projectCurrent).toHaveBeenCalledWith(
-        { directory: "/work/project/packages/a" },
-        { signal: api.lifecycle.signal },
-      );
-      expect(sessionGet).toHaveBeenCalledWith(
-        { sessionID: "a-one", directory: "/work/project/packages/a" },
-        { signal: api.lifecycle.signal },
-      );
 
       persisted.setTabs((tabs) => openTab({ tabs, tab: tab("a-two") }));
       await vi.waitFor(() =>
-        expect(parsePersistedTabs(storage.get(keyA))).toEqual([
+        expect(parsePersistedTabs(storage.value.entries[keyA])).toEqual([
           tab("a-one"),
           tab("a-two"),
         ]),
       );
-      expect(parsePersistedTabs(storage.get(keyB))).toEqual([tab("b-one")]);
+      expect(parsePersistedTabs(storage.value.entries[keyB])).toEqual([
+        tab("b-one"),
+      ]);
     } finally {
       dispose();
     }
@@ -201,34 +193,22 @@ describe("tab persistence", () => {
 
   it("drops only restored tabs confirmed missing by the current server", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
-    const storage = new Map<string, unknown>([
-      [
-        key,
-        persistedTabs([
-          tab("synced"),
-          tab("available"),
-          tab("missing"),
-          tab("server-error"),
-          tab("network-error"),
-        ]),
-      ],
-    ]);
-    const sessionGet = vi.fn(async ({ sessionID }: { sessionID: string }) => {
-      if (sessionID === "network-error") throw new Error("offline");
-      if (sessionID === "missing") {
-        return { data: undefined, response: { status: 404 } };
-      }
-      return {
-        data: sessionID === "available" ? {} : undefined,
-        response: { status: sessionID === "server-error" ? 500 : 200 },
-      };
+    const storage = createStorage({
+      [key]: persistedTabs([
+        tab("synced"),
+        tab("available"),
+        tab("missing"),
+        tab("server-error"),
+        tab("network-error"),
+      ]),
     });
-    const api = createApi({
-      storage,
-      sessionGet,
-      localSession: (sessionID) =>
-        sessionID === "synced" ? { id: sessionID } : undefined,
+    const localSessions = { synced: { id: "synced", title: "synced" } };
+    const sessionSync = vi.fn(async (sessionID: string) => {
+      if (sessionID === "available") return { id: sessionID, title: sessionID };
+      if (sessionID === "missing") return undefined;
+      throw new Error(sessionID);
     });
+    const api = createApi({ storage, localSessions, sessionSync });
     const { persisted, dispose } = mountPersistence(api);
 
     try {
@@ -239,16 +219,12 @@ describe("tab persistence", () => {
         tab("server-error"),
         tab("network-error"),
       ]);
-      expect(sessionGet).not.toHaveBeenCalledWith(
-        expect.objectContaining({ sessionID: "synced" }),
-        expect.anything(),
-      );
-      expect(sessionGet).toHaveBeenCalledWith(
-        { sessionID: "missing", directory: "/work/project" },
-        { signal: api.lifecycle.signal },
-      );
+      expect(sessionSync).not.toHaveBeenCalledWith("synced");
+      expect(sessionSync).toHaveBeenCalledWith("missing");
       await vi.waitFor(() =>
-        expect(parsePersistedTabs(storage.get(key))).toEqual(persisted.tabs()),
+        expect(parsePersistedTabs(storage.value.entries[key])).toEqual(
+          persisted.tabs(),
+        ),
       );
     } finally {
       dispose();
@@ -257,29 +233,23 @@ describe("tab persistence", () => {
 
   it("merges visits and closes made while restored tabs validate", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
-    const storage = new Map<string, unknown>([
-      [key, persistedTabs([tab("current"), tab("restored")])],
-    ]);
-    let finishValidation!: () => void;
-    const sessionGet = vi.fn(
-      () =>
-        new Promise<{ data: object; response: { status: number } }>(
-          (resolve) => {
-            finishValidation = () =>
-              resolve({ data: {}, response: { status: 200 } });
-          },
-        ),
-    );
-    const api = createApi({
-      storage,
-      sessionGet,
-      localSession: (sessionID) =>
-        sessionID === "current" ? { id: sessionID } : undefined,
+    const storage = createStorage({
+      [key]: persistedTabs([tab("current"), tab("restored")]),
     });
+    const localSessions = { current: { id: "current", title: "current" } };
+    let finishValidation!: () => void;
+    const sessionSync = vi.fn(
+      () =>
+        new Promise<{ id: string; title: string } | undefined>((resolve) => {
+          finishValidation = () =>
+            resolve({ id: "restored", title: "restored" });
+        }),
+    );
+    const api = createApi({ storage, localSessions, sessionSync });
     const { persisted, dispose } = mountPersistence(api);
 
     try {
-      await vi.waitFor(() => expect(sessionGet).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(sessionSync).toHaveBeenCalledOnce());
       persisted.setTabs((tabs) => openTab({ tabs, tab: tab("current") }));
       persisted.setTabs((tabs) => openTab({ tabs, tab: tab("visited") }));
       persisted.removeTab("current");
@@ -287,7 +257,9 @@ describe("tab persistence", () => {
 
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
       expect(persisted.tabs()).toEqual([tab("restored"), tab("visited")]);
-      expect(parsePersistedTabs(storage.get(key))).toEqual(persisted.tabs());
+      expect(parsePersistedTabs(storage.value.entries[key])).toEqual(
+        persisted.tabs(),
+      );
     } finally {
       dispose();
     }
@@ -297,13 +269,17 @@ describe("tab persistence", () => {
     const scope = { projectID: "project-one", path: "" };
     const keyA = tabStorageKey(scope, "term-a");
     const keyB = tabStorageKey(scope, "term-b");
-    const storage = new Map<string, unknown>([
-      [keyA, persistedTabs([tab("a-one")])],
-      [keyB, persistedTabs([tab("b-one")])],
-    ]);
+    const storage = createStorage({
+      [keyA]: persistedTabs([tab("a-one")]),
+      [keyB]: persistedTabs([tab("b-one")]),
+    });
+    const localSessions = {
+      "a-one": { id: "a-one", title: "a-one" },
+      "b-one": { id: "b-one", title: "b-one" },
+    };
     const previous = process.env.TERM_SESSION_ID;
     process.env.TERM_SESSION_ID = "term-a";
-    const first = mountPersistence(createApi({ storage }));
+    const first = mountPersistence(createApi({ storage, localSessions }));
 
     try {
       await vi.waitFor(() => expect(first.persisted.restored()).toBe(true));
@@ -311,24 +287,26 @@ describe("tab persistence", () => {
 
       first.persisted.setTabs((tabs) => openTab({ tabs, tab: tab("a-two") }));
       await vi.waitFor(() =>
-        expect(parsePersistedTabs(storage.get(keyA))).toEqual([
+        expect(parsePersistedTabs(storage.value.entries[keyA])).toEqual([
           tab("a-one"),
           tab("a-two"),
         ]),
       );
-      expect(parsePersistedTabs(storage.get(keyB))).toEqual([tab("b-one")]);
+      expect(parsePersistedTabs(storage.value.entries[keyB])).toEqual([
+        tab("b-one"),
+      ]);
 
       process.env.TERM_SESSION_ID = "term-b";
-      const second = mountPersistence(createApi({ storage }));
+      const second = mountPersistence(createApi({ storage, localSessions }));
       try {
         await vi.waitFor(() => expect(second.persisted.restored()).toBe(true));
         expect(second.persisted.tabs()).toEqual([tab("b-one")]);
 
         second.persisted.removeTab("b-one");
         await vi.waitFor(() =>
-          expect(parsePersistedTabs(storage.get(keyB))).toEqual([]),
+          expect(parsePersistedTabs(storage.value.entries[keyB])).toEqual([]),
         );
-        expect(parsePersistedTabs(storage.get(keyA))).toEqual([
+        expect(parsePersistedTabs(storage.value.entries[keyA])).toEqual([
           tab("a-one"),
           tab("a-two"),
         ]);

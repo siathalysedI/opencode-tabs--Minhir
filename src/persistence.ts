@@ -1,12 +1,13 @@
 import path from "node:path";
 
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
+import type { Context, LocationRef } from "@opencode/plugin/tui";
 import { batch, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { PROJECT_NAME } from "./consts.js";
 import { openTab, type Tab } from "./tabs.js";
 import { isRecord, isTimestamp } from "./utils.js";
 
 const PERSISTENCE_VERSION = 1;
+const STORAGE_KEY = `${PROJECT_NAME}:tabs`;
 
 export type TabScope = {
   projectID: string;
@@ -16,6 +17,10 @@ export type TabScope = {
 type PersistedTabs = {
   version: typeof PERSISTENCE_VERSION;
   tabs: Tab[];
+};
+
+type TabStore = {
+  entries: Record<string, unknown>;
 };
 
 export function tabScope({
@@ -89,55 +94,70 @@ export function persistedTabs(tabs: Tab[]): PersistedTabs {
   };
 }
 
-export function createPersistedTabs(api: TuiPluginApi) {
+export function createPersistedTabs(api: Context) {
+  const [store, update] = api.storage.store<TabStore>(STORAGE_KEY, {
+    initial: { entries: {} },
+  });
   const [tabs, setTabs] = createSignal<Tab[]>([]);
-  const storage = createTabStorage(api);
   const [loadedKey, setLoadedKey] = createSignal<string>();
+  const [storage, setStorage] = createSignal<{ key: string }>();
   const removedBeforeRestore = new Set<string>();
   const restored = () => loadedKey() !== undefined;
+  let requested = false;
+
+  createEffect(() => {
+    if (requested) return;
+
+    const location = resolveLocation(api);
+    if (!location) return;
+
+    requested = true;
+    void resolveStorageKey(api, location)
+      .then((key) => {
+        if (key) setStorage({ key });
+      })
+      .catch(() => undefined);
+  });
 
   createEffect(
-    on(
-      () => (api.kv.ready ? storage() : undefined),
-      (resolvedStorage) => {
-        if (!resolvedStorage || restored()) return;
+    on(storage, (resolvedStorage) => {
+      if (!resolvedStorage || restored()) return;
 
-        const { key, directory } = resolvedStorage;
-        const restoredTabs = parsePersistedTabs(api.kv.get(key));
+      const { key } = resolvedStorage;
+      const restoredTabs = parsePersistedTabs(store.entries[key]);
 
-        let cancelled = false;
-        onCleanup(() => {
-          cancelled = true;
+      let cancelled = false;
+      onCleanup(() => {
+        cancelled = true;
+      });
+
+      void validateRestoredTabs(api, restoredTabs).then((validatedTabs) => {
+        if (cancelled) return;
+
+        batch(() => {
+          setTabs((currentTabs) =>
+            currentTabs.reduce(
+              (mergedTabs, currentTab) =>
+                openTab({ tabs: mergedTabs, tab: currentTab }),
+              validatedTabs.filter(
+                (tab) => !removedBeforeRestore.has(tab.sessionID),
+              ),
+            ),
+          );
+          removedBeforeRestore.clear();
+          setLoadedKey(key);
         });
-
-        void validateRestoredTabs(api, restoredTabs, directory).then(
-          (validatedTabs) => {
-            if (cancelled || api.lifecycle.signal.aborted) return;
-
-            batch(() => {
-              setTabs((currentTabs) =>
-                currentTabs.reduce(
-                  (mergedTabs, currentTab) =>
-                    openTab({ tabs: mergedTabs, tab: currentTab }),
-                  validatedTabs.filter(
-                    (tab) => !removedBeforeRestore.has(tab.sessionID),
-                  ),
-                ),
-              );
-              removedBeforeRestore.clear();
-              setLoadedKey(key);
-            });
-          },
-        );
-      },
-    ),
+      });
+    }),
   );
 
   createEffect(() => {
     const key = loadedKey();
 
     if (key) {
-      api.kv.set(key, persistedTabs(tabs()));
+      void update((draft) => {
+        draft.entries[key] = persistedTabs(tabs());
+      });
     }
   });
 
@@ -151,21 +171,61 @@ export function createPersistedTabs(api: TuiPluginApi) {
   return { tabs, setTabs, restored, removeTab };
 }
 
-async function validateRestoredTabs(
-  api: TuiPluginApi,
-  tabs: Tab[],
+function resolveLocation(api: Context): LocationRef | undefined {
+  return api.location ?? api.data.location.default();
+}
+
+async function resolveStorageKey(
+  api: Context,
+  location: LocationRef,
+): Promise<string | undefined> {
+  const directory = location.directory;
+  if (!directory) return undefined;
+
+  const project = await resolveProject(api, directory);
+  if (!project) return undefined;
+
+  return tabStorageKey(
+    tabScope({ projectID: project.id, worktree: project.canonical, directory }),
+    terminalInstanceID(),
+  );
+}
+
+async function resolveProject(api: Context, directory: string) {
+  const cached = matchProject(api.data.project.list(), directory);
+  if (cached) return cached;
+
+  try {
+    await api.data.project.sync();
+  } catch {
+    return undefined;
+  }
+
+  return matchProject(api.data.project.list(), directory);
+}
+
+function matchProject(
+  projects: Array<{ id: string; canonical: string }>,
   directory: string,
-): Promise<Tab[]> {
+) {
+  const normalized = directory.replaceAll("\\", "/");
+
+  return projects
+    .filter((project) => {
+      const root = project.canonical.replaceAll("\\", "/").replace(/\/+$/, "");
+      return normalized === root || normalized.startsWith(`${root}/`);
+    })
+    .sort((a, b) => b.canonical.length - a.canonical.length)[0];
+}
+
+async function validateRestoredTabs(api: Context, tabs: Tab[]): Promise<Tab[]> {
   const validated = await Promise.all(
     tabs.map(async (tab) => {
-      if (api.state.session.get(tab.sessionID)) return tab;
+      if (api.data.session.get(tab.sessionID)) return tab;
 
       try {
-        const result = await api.client.session.get(
-          { sessionID: tab.sessionID, directory },
-          { signal: api.lifecycle.signal },
-        );
-        return result.response.status === 404 ? undefined : tab;
+        await api.data.session.sync(tab.sessionID);
+        return api.data.session.get(tab.sessionID) ? tab : undefined;
       } catch {
         return tab;
       }
@@ -173,39 +233,6 @@ async function validateRestoredTabs(
   );
 
   return validated.filter((tab): tab is Tab => tab !== undefined);
-}
-
-function createTabStorage(api: TuiPluginApi) {
-  const [storage, setStorage] = createSignal<{
-    key: string;
-    directory: string;
-  }>();
-  let requested = false;
-
-  createEffect(() => {
-    if (requested || !api.state.ready) return;
-
-    const directory = api.state.path.directory;
-    const worktree = api.state.path.worktree;
-    if (!directory || !worktree) return;
-
-    requested = true;
-    void api.client.project
-      .current({ directory }, { signal: api.lifecycle.signal })
-      .then((result) => {
-        if (!result.data) return;
-        setStorage({
-          key: tabStorageKey(
-            tabScope({ projectID: result.data.id, worktree, directory }),
-            terminalInstanceID(),
-          ),
-          directory,
-        });
-      })
-      .catch(() => undefined);
-  });
-
-  return storage;
 }
 
 function isTab(value: unknown): value is Tab {
