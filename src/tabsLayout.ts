@@ -1,3 +1,4 @@
+export const DEFAULT_TUI_WIDTH = 80;
 export const MIN_TAB_WIDTH = 14;
 export const MAX_TAB_WIDTH = 31;
 export const NEW_TAB_BUTTON_WIDTH = 3;

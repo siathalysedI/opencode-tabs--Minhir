@@ -20,11 +20,13 @@ vi.mock("solid-js", async () => {
 
 function createApi({
   tabs = [],
+  options = {},
   projectList = () => [{ id: "project-one", canonical: "/work/project" }],
   projectSync = vi.fn(async () => undefined),
   layer = vi.fn(),
 }: {
   tabs?: Tab[];
+  options?: Record<string, unknown>;
   projectList?: () => Array<{ id: string; canonical: string }>;
   projectSync?: ReturnType<typeof vi.fn>;
   layer?: ReturnType<typeof vi.fn>;
@@ -38,7 +40,7 @@ function createApi({
     tabs.map((tab) => [tab.sessionID, { id: tab.sessionID, title: tab.title }]),
   );
   const api = {
-    options: {},
+    options,
     location: { directory: "/work/project" },
     theme: fakeTheme,
     data: {
@@ -93,6 +95,39 @@ describe("SessionTabs rendering", () => {
     setup.renderer.destroy();
   });
 
+  it("renders the bar and new-tab button with no tabs and no size event", async () => {
+    const api = createApi();
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
+
+    try {
+      const frame = await setup.waitForFrame((value) => value.includes("+"));
+      expect(frame).toContain("+");
+      expect(setup.renderer.root.getChildrenCount()).toBe(1);
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
+  it("renders nothing but keeps its keymap when tabBar is hide", async () => {
+    const layer = vi.fn();
+    const api = createApi({ options: { tabBar: "hide" }, layer });
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
+
+    try {
+      await setup.renderOnce();
+      expect(layer).toHaveBeenCalledOnce();
+      expect(setup.renderer.root.getChildrenCount()).toBe(0);
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
   it("mounts a concrete root before persistence is available", async () => {
     const api = createApi({
       projectList: () => [],
@@ -129,8 +164,11 @@ describe("SessionTabs rendering", () => {
     });
 
     try {
-      const wideFrame = await setup.waitForFrame((frame) =>
-        ["One", "Two", "Three", "Four"].every((title) => frame.includes(title)),
+      const wideFrame = await setup.waitForFrame(
+        (frame) =>
+          ["One", "Two", "Three", "Four"].every((title) =>
+            frame.includes(title),
+          ) && tabLines(frame).length === 1,
       );
       expect(tabLines(wideFrame)).toHaveLength(1);
 
