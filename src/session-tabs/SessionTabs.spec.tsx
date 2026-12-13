@@ -24,12 +24,18 @@ function createApi({
   projectList = () => [{ id: "project-one", canonical: "/work/project" }],
   projectSync = vi.fn(async () => undefined),
   layer = vi.fn(),
+  session = {},
 }: {
   tabs?: Tab[];
   options?: Record<string, unknown>;
   projectList?: () => Array<{ id: string; canonical: string }>;
   projectSync?: ReturnType<typeof vi.fn>;
   layer?: ReturnType<typeof vi.fn>;
+  session?: {
+    status?: Context["data"]["session"]["status"];
+    permission?: Context["data"]["session"]["permission"];
+    form?: Context["data"]["session"]["form"];
+  };
 } = {}) {
   const key = tabStorageKey(
     { projectID: "project-one", path: "" },
@@ -52,6 +58,7 @@ function createApi({
         status: () => "idle" as const,
         permission: { list: () => [] },
         form: { list: () => [] },
+        ...session,
       },
       project: {
         list: projectList,
@@ -123,6 +130,58 @@ describe("SessionTabs rendering", () => {
       await setup.renderOnce();
       expect(layer).toHaveBeenCalledOnce();
       expect(setup.renderer.root.getChildrenCount()).toBe(0);
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
+  it("keeps the strip when session metadata APIs are missing", async () => {
+    const api = createApi({
+      tabs: [tab("one", "One")],
+      session: { status: undefined, permission: undefined, form: undefined },
+    });
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
+
+    try {
+      const frame = await setup.waitForFrame((value) => value.includes("One"));
+      expect(frame).toContain("One");
+      expect(frame).toContain("+");
+    } finally {
+      setup.renderer.destroy();
+    }
+  });
+
+  it("keeps the strip when session metadata throws", async () => {
+    const api = createApi({
+      tabs: [tab("one", "One")],
+      session: {
+        status: () => {
+          throw new Error("status unavailable");
+        },
+        permission: {
+          list: () => {
+            throw new Error("permission unavailable");
+          },
+        },
+        form: {
+          list: () => {
+            throw new Error("form unavailable");
+          },
+        },
+      },
+    });
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
+
+    try {
+      const frame = await setup.waitForFrame((value) => value.includes("One"));
+      expect(frame).toContain("One");
+      expect(frame).toContain("+");
     } finally {
       setup.renderer.destroy();
     }

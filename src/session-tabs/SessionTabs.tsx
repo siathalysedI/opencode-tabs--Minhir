@@ -54,15 +54,7 @@ export function SessionTabs(props: SessionTabsProps) {
             tab={tab}
             session={props.api.data.session.get(tab.sessionID)}
             width={tabWidth()}
-            status={resolveTabStatus({
-              status: props.api.data.session.status(tab.sessionID),
-              permissionCount: (
-                props.api.data.session.permission.list(tab.sessionID) ?? []
-              ).length,
-              questionCount: (
-                props.api.data.session.form.list(tab.sessionID) ?? []
-              ).length,
-            })}
+            status={resolveSessionTabStatus(props.api, tab.sessionID)}
             active={activeRootID() === tab.sessionID}
             colors={colors()}
             onSelect={() =>
@@ -81,4 +73,18 @@ export function SessionTabs(props: SessionTabsProps) {
       />
     </box>
   );
+}
+
+function resolveSessionTabStatus(api: Context, sessionID: string) {
+  try {
+    return resolveTabStatus({
+      status: api.data.session.status?.(sessionID) ?? "idle",
+      permissionCount: (api.data.session.permission?.list?.(sessionID) ?? [])
+        .length,
+      questionCount: (api.data.session.form?.list?.(sessionID) ?? []).length,
+    });
+  } catch {
+    // Missing or throwing metadata must not blank the whole strip.
+    return undefined;
+  }
 }

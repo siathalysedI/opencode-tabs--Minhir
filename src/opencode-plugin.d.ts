@@ -75,12 +75,13 @@ declare module "@opencode/plugin/tui" {
       list(): SessionInfo[];
       get(sessionID: string): SessionInfo | undefined;
       sync(sessionID: string): Promise<void>;
-      status(sessionID: string): "idle" | "running";
-      readonly permission: {
-        list(sessionID: string): readonly unknown[] | undefined;
+      // Metadata lookups are optional: some hosts do not publish them.
+      status?(sessionID: string): "idle" | "running";
+      readonly permission?: {
+        list?(sessionID: string): readonly unknown[] | undefined;
       };
-      readonly form: {
-        list(sessionID: string): readonly unknown[] | undefined;
+      readonly form?: {
+        list?(sessionID: string): readonly unknown[] | undefined;
       };
     };
     readonly project: {
