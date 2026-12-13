@@ -1,7 +1,8 @@
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
+import type { Context } from "@opencode/plugin/tui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { NewTabButton } from "../components/NewTabButton.jsx";
 import { TabItem } from "../components/TabItem.jsx";
+import { tabColors } from "../tabColors.js";
 import { resolveTabStatus } from "../tabStatus.js";
 import {
   getResponsiveTabWidth,
@@ -9,22 +10,19 @@ import {
   TABS_BOTTOM_MARGIN,
 } from "../tabsLayout.js";
 import { createSessionTabsController } from "./sessionTabsController.js";
-import {
-  createSessionTabsKeymap,
-  type TabBinding,
-} from "./sessionTabsKeymap.js";
+import { createSessionTabsKeymap } from "./sessionTabsKeymap.js";
 
 type SessionTabsProps = {
-  api: TuiPluginApi;
-  bindings: readonly TabBinding[];
+  api: Context;
 };
 
 export function SessionTabs(props: SessionTabsProps) {
   const controller = createSessionTabsController(props.api);
 
-  createSessionTabsKeymap(props.api, props.bindings, controller);
+  createSessionTabsKeymap(props.api, controller);
 
   const { tabs, activeRootID, close } = controller;
+  const colors = createMemo(() => tabColors(props.api.theme));
   const [boxWidth, setBoxWidth] = createSignal<number | null>(null);
   const tabWidth = createMemo(() => {
     const width = boxWidth();
@@ -41,7 +39,7 @@ export function SessionTabs(props: SessionTabsProps) {
       flexShrink={0}
       paddingX={TAB_STRIP_PADDING}
       marginBottom={TABS_BOTTOM_MARGIN}
-      backgroundColor={props.api.theme.current.background}
+      backgroundColor={colors().background}
       overflow="hidden"
       onSizeChange={function () {
         setBoxWidth(this.width);
@@ -53,20 +51,22 @@ export function SessionTabs(props: SessionTabsProps) {
             {(tab) => (
               <TabItem
                 tab={tab}
-                session={props.api.state.session.get(tab.sessionID)}
+                session={props.api.data.session.get(tab.sessionID)}
                 width={width()}
                 status={resolveTabStatus({
-                  status: props.api.state.session.status(tab.sessionID),
-                  permissionCount: props.api.state.session.permission(
-                    tab.sessionID,
+                  status: props.api.data.session.status(tab.sessionID),
+                  permissionCount: (
+                    props.api.data.session.permission.list(tab.sessionID) ?? []
                   ).length,
-                  questionCount: props.api.state.session.question(tab.sessionID)
-                    .length,
+                  questionCount: (
+                    props.api.data.session.form.list(tab.sessionID) ?? []
+                  ).length,
                 })}
                 active={activeRootID() === tab.sessionID}
-                colors={props.api.theme.current}
+                colors={colors()}
                 onSelect={() =>
-                  props.api.route.navigate("session", {
+                  props.api.ui.router.navigate({
+                    type: "session",
                     sessionID: tab.sessionID,
                   })
                 }
@@ -78,8 +78,8 @@ export function SessionTabs(props: SessionTabsProps) {
       </Show>
       <Show when={tabs().length > 0}>
         <NewTabButton
-          colors={props.api.theme.current}
-          onClick={() => props.api.route.navigate("home")}
+          colors={colors()}
+          onClick={() => props.api.ui.router.navigate({ type: "home" })}
         />
       </Show>
     </box>

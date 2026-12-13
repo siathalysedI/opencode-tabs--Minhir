@@ -1,4 +1,4 @@
-import type { TuiPluginApi, TuiRouteCurrent } from "@opencode-ai/plugin/tui";
+import type { Context, Route } from "@opencode/plugin/tui";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
 
 import { createPersistedTabs } from "../persistence.js";
@@ -12,15 +12,15 @@ type RouteTask = {
   suppressedRootIDs: Set<string>;
 };
 
-export function createSessionTabsController(api: TuiPluginApi) {
+export function createSessionTabsController(api: Context) {
   const { tabs, setTabs, removeTab } = createPersistedTabs(api);
   const [activeRootID, setActiveRootID] = createSignal<string>();
   let currentTask: RouteTask | undefined;
 
-  const unsubscribeFromSessionDeleted = api.event.on(
+  const unsubscribeFromSessionDeleted = api.data.on(
     "session.deleted",
     (event) => {
-      const sessionID = event.properties.sessionID;
+      const sessionID = event.data.sessionID;
       currentTask?.suppressedRootIDs.add(sessionID);
       removeTab(sessionID);
       if (activeRootID() === sessionID) {
@@ -35,7 +35,7 @@ export function createSessionTabsController(api: TuiPluginApi) {
 
   createEffect(
     on(
-      () => routeSessionID(api.route.current),
+      () => routeSessionID(api.ui.router.current()),
       (currentRouteSessionID) => {
         setActiveRootID(undefined);
         if (currentRouteSessionID === undefined) {
@@ -55,7 +55,7 @@ export function createSessionTabsController(api: TuiPluginApi) {
             currentTask !== task ||
             !root ||
             task.suppressedRootIDs.has(root.sessionID) ||
-            routeSessionID(api.route.current) !== currentRouteSessionID
+            routeSessionID(api.ui.router.current()) !== currentRouteSessionID
           ) {
             return;
           }
@@ -78,7 +78,7 @@ export function createSessionTabsController(api: TuiPluginApi) {
   const close = (sessionID: string) => {
     const currentTabs = tabs();
     const currentActiveRootID = activeRootID();
-    const currentRouteSessionID = routeSessionID(api.route.current);
+    const currentRouteSessionID = routeSessionID(api.ui.router.current());
     const task = currentTask;
     const closeResult = closeTab({
       tabs: currentTabs,
@@ -116,7 +116,7 @@ export function createSessionTabsController(api: TuiPluginApi) {
       if (
         currentTask !== task ||
         root?.sessionID !== sessionID ||
-        routeSessionID(api.route.current) !== currentRouteSessionID
+        routeSessionID(api.ui.router.current()) !== currentRouteSessionID
       ) {
         return;
       }
@@ -155,7 +155,7 @@ export function createSessionTabsController(api: TuiPluginApi) {
 
     if (!target) return false;
 
-    api.route.navigate("session", { sessionID: target.sessionID });
+    api.ui.router.navigate({ type: "session", sessionID: target.sessionID });
     return true;
   };
 
@@ -180,28 +180,25 @@ export function createSessionTabsController(api: TuiPluginApi) {
 }
 
 async function resolveRootTab(
-  api: TuiPluginApi,
+  api: Context,
   sessionID: string,
 ): Promise<RootTab | undefined> {
   const seen = new Set<string>();
   let currentID = sessionID;
 
   try {
-    const directory = api.state.path.directory;
     while (!seen.has(currentID)) {
       seen.add(currentID);
-      const session =
-        api.state.session.get(currentID) ??
-        (
-          await api.client.session.get(
-            { sessionID: currentID, directory },
-            { signal: api.lifecycle.signal },
-          )
-        ).data;
+      let session = api.data.session.get(currentID);
+
+      if (!session) {
+        await api.data.session.sync(currentID);
+        session = api.data.session.get(currentID);
+      }
 
       if (!session) return undefined;
       if (!session.parentID) {
-        return { sessionID: session.id, title: session.title };
+        return { sessionID: session.id, title: session.title ?? session.id };
       }
 
       currentID = session.parentID;
@@ -212,18 +209,16 @@ async function resolveRootTab(
 }
 
 function navigateToCloseTarget(
-  api: TuiPluginApi,
+  api: Context,
   target: { name: "session"; sessionID: string } | { name: "home" },
 ) {
   if (target.name === "session") {
-    api.route.navigate("session", { sessionID: target.sessionID });
+    api.ui.router.navigate({ type: "session", sessionID: target.sessionID });
   } else {
-    api.route.navigate("home");
+    api.ui.router.navigate({ type: "home" });
   }
 }
 
-function routeSessionID(route: TuiRouteCurrent): string | undefined {
-  return route.name === "session" && typeof route.params?.sessionID === "string"
-    ? route.params.sessionID
-    : undefined;
+function routeSessionID(route: Route): string | undefined {
+  return route.type === "session" ? route.sessionID : undefined;
 }

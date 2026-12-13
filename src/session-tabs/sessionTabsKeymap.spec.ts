@@ -1,11 +1,8 @@
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
+import type { Context } from "@opencode/plugin/tui";
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  createSessionTabsKeymap,
-  resolveTabBindings,
-} from "./sessionTabsKeymap.js";
+import { createSessionTabsKeymap } from "./sessionTabsKeymap.js";
 
 vi.mock("solid-js", async () => {
   // @ts-expect-error Solid does not publish declarations for this runtime entry.
@@ -19,120 +16,79 @@ const commandIDs = {
 } as const;
 
 describe("session tabs keymap", () => {
-  it("has no bindings by default", () => {
-    expect(resolveTabBindings(undefined)).toEqual([]);
-  });
-
-  it("maps configured aliases and ignores unrelated bindings", () => {
-    expect(
-      resolveTabBindings({
-        keybinds: {
-          next: ["<leader>]", "ctrl+tab"],
-          previous: "<leader>[",
-          close: { key: "<leader>w", preventDefault: false },
-          unrelated: "ctrl+x",
-        },
-      }),
-    ).toEqual([
-      { key: "<leader>]", cmd: commandIDs.next, desc: "Next tab" },
-      { key: "ctrl+tab", cmd: commandIDs.next, desc: "Next tab" },
-      { key: "<leader>[", cmd: commandIDs.previous, desc: "Previous tab" },
-      {
-        key: "<leader>w",
-        cmd: commandIDs.close,
-        desc: "Close tab",
-        preventDefault: false,
-      },
-    ]);
-  });
-
-  it("accepts explicit disabled bindings", () => {
-    expect(
-      resolveTabBindings({ keybinds: { next: false, previous: "none" } }),
-    ).toEqual([]);
-  });
-
-  it("registers palette commands and returns their action results", () => {
-    const unregisterCommands = vi.fn();
-    const unregisterBindings = vi.fn();
-    const registerLayer = vi
-      .fn((_layer: unknown) => () => undefined)
-      .mockReturnValueOnce(unregisterCommands)
-      .mockReturnValueOnce(unregisterBindings);
-    const api = {
-      keymap: { registerLayer },
-    } as unknown as TuiPluginApi;
+  it("registers palette commands with configurable bindings", () => {
+    const layer = vi.fn();
+    const api = { keymap: { layer } } as unknown as Context;
     const actions = {
       next: vi.fn(() => true),
       previous: vi.fn(() => false),
       closeActive: vi.fn(() => true),
     };
-    const bindings = [{ key: "ctrl+w", cmd: commandIDs.close }];
 
     const dispose = createRoot((dispose) => {
-      createSessionTabsKeymap(api, bindings, actions);
+      createSessionTabsKeymap(api, actions);
       return dispose;
     });
 
-    expect(registerLayer).toHaveBeenCalledTimes(2);
-    const commandLayer = registerLayer.mock.calls[0]?.[0] as {
+    expect(layer).toHaveBeenCalledOnce();
+
+    const factory = layer.mock.calls[0]?.[0] as () => {
       commands: Array<{
-        name: string;
+        id: string;
         title: string;
-        desc: string;
-        category: string;
-        namespace: string;
-        run: (context: unknown) => boolean;
+        description: string;
+        group: string;
+        palette: boolean;
+        run: () => unknown;
       }>;
+      bindings: string[];
     };
-    expect(commandLayer).not.toHaveProperty("mode");
+    const { commands, bindings } = factory();
+
     expect(
-      commandLayer.commands.map(
-        ({ name, title, desc, category, namespace }) => ({
-          name,
-          title,
-          desc,
-          category,
-          namespace,
-        }),
-      ),
+      commands.map(({ id, title, description, group, palette }) => ({
+        id,
+        title,
+        description,
+        group,
+        palette,
+      })),
     ).toEqual([
       {
-        name: commandIDs.next,
+        id: commandIDs.next,
         title: "Next tab",
-        desc: "Switch to the next tab",
-        category: "Tabs",
-        namespace: "palette",
+        description: "Switch to the next tab",
+        group: "Tabs",
+        palette: true,
       },
       {
-        name: commandIDs.previous,
+        id: commandIDs.previous,
         title: "Previous tab",
-        desc: "Switch to the previous tab",
-        category: "Tabs",
-        namespace: "palette",
+        description: "Switch to the previous tab",
+        group: "Tabs",
+        palette: true,
       },
       {
-        name: commandIDs.close,
+        id: commandIDs.close,
         title: "Close tab",
-        desc: "Close the active tab",
-        category: "Tabs",
-        namespace: "palette",
+        description: "Close the active tab",
+        group: "Tabs",
+        palette: true,
       },
     ]);
-    expect(registerLayer.mock.calls[1]?.[0]).toEqual({
-      mode: "base",
-      bindings,
-    });
+    expect(bindings).toEqual([
+      commandIDs.next,
+      commandIDs.previous,
+      commandIDs.close,
+    ]);
 
-    expect(commandLayer.commands[0]?.run({})).toBe(true);
-    expect(commandLayer.commands[1]?.run({})).toBe(false);
-    expect(commandLayer.commands[2]?.run({})).toBe(true);
+    expect(commands[0]?.run()).toBe(true);
+    expect(commands[1]?.run()).toBe(false);
+    expect(commands[2]?.run()).toBe(true);
     expect(actions.next).toHaveBeenCalledOnce();
     expect(actions.previous).toHaveBeenCalledOnce();
     expect(actions.closeActive).toHaveBeenCalledOnce();
 
     dispose();
-    expect(unregisterCommands).toHaveBeenCalledOnce();
-    expect(unregisterBindings).toHaveBeenCalledOnce();
   });
 });

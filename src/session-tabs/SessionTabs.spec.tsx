@@ -1,4 +1,4 @@
-import type { TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui";
+import type { Context } from "@opencode/plugin/tui";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +8,9 @@ import {
   tabStorageKey,
   terminalInstanceID,
 } from "../persistence.js";
+import { tabColors } from "../tabColors.js";
 import type { Tab } from "../tabs.js";
+import { createStorage, fakeTheme } from "../test/fakePlugin.js";
 import { SessionTabs } from "./SessionTabs.jsx";
 
 vi.mock("solid-js", async () => {
@@ -16,60 +18,56 @@ vi.mock("solid-js", async () => {
   return import("solid-js/dist/solid.js");
 });
 
-const colors = {} as TuiThemeCurrent;
-
 function createApi({
   tabs = [],
-  projectCurrent = vi.fn(async () => ({ data: { id: "project-one" } })),
-  registerLayer = vi.fn(() => () => undefined),
+  projectList = () => [{ id: "project-one", canonical: "/work/project" }],
+  projectSync = vi.fn(async () => undefined),
+  layer = vi.fn(),
 }: {
   tabs?: Tab[];
-  projectCurrent?: ReturnType<typeof vi.fn>;
-  registerLayer?: ReturnType<typeof vi.fn>;
+  projectList?: () => Array<{ id: string; canonical: string }>;
+  projectSync?: ReturnType<typeof vi.fn>;
+  layer?: ReturnType<typeof vi.fn>;
 } = {}) {
   const key = tabStorageKey(
     { projectID: "project-one", path: "" },
     terminalInstanceID(),
   );
-  const storage = new Map<string, unknown>([[key, persistedTabs(tabs)]]);
+  const storage = createStorage({ [key]: persistedTabs(tabs) });
   const sessions = new Map(
     tabs.map((tab) => [tab.sessionID, { id: tab.sessionID, title: tab.title }]),
   );
   const api = {
-    state: {
-      ready: true,
-      path: { worktree: "/work/project", directory: "/work/project" },
+    options: {},
+    location: { directory: "/work/project" },
+    theme: fakeTheme,
+    data: {
+      on: () => () => undefined,
       session: {
+        list: () => [...sessions.values()],
         get: (sessionID: string) => sessions.get(sessionID),
-        status: () => undefined,
-        permission: () => [],
-        question: () => [],
+        sync: async () => undefined,
+        status: () => "idle" as const,
+        permission: { list: () => [] },
+        form: { list: () => [] },
       },
-    },
-    client: {
-      project: { current: projectCurrent },
-      session: {
-        get: async ({ sessionID }: { sessionID: string }) => {
-          const session = sessions.get(sessionID);
-          return {
-            data: session,
-            response: { status: session ? 200 : 404 },
-          };
-        },
+      project: {
+        list: projectList,
+        sync: projectSync,
       },
+      location: { default: () => ({ directory: "/work/project" }) },
     },
-    lifecycle: { signal: new AbortController().signal },
-    kv: {
-      ready: true,
-      get: (storageKey: string) => storage.get(storageKey),
-      set: (storageKey: string, value: unknown) =>
-        storage.set(storageKey, value),
+    storage: { store: storage.store },
+    keymap: { layer },
+    ui: {
+      router: {
+        current: () => ({ type: "home" as const }),
+        navigate: vi.fn(),
+        register: () => () => undefined,
+      },
+      slot: () => () => undefined,
     },
-    event: { on: () => () => undefined },
-    keymap: { registerLayer },
-    route: { current: { name: "home" }, navigate: vi.fn() },
-    theme: { current: colors },
-  } as unknown as TuiPluginApi;
+  } as unknown as Context;
 
   return api;
 }
@@ -81,41 +79,29 @@ const tab = (sessionID: string, title: string): Tab => ({
 });
 
 describe("SessionTabs rendering", () => {
-  it("unregisters its keymap layer on disposal", async () => {
-    const unregisterCommands = vi.fn();
-    const unregisterBindings = vi.fn();
-    const registerLayer = vi
-      .fn(() => () => undefined)
-      .mockReturnValueOnce(unregisterCommands)
-      .mockReturnValueOnce(unregisterBindings);
-    const api = createApi({ registerLayer });
-    const setup = await testRender(
-      () => <SessionTabs api={api} bindings={[]} />,
-      {
-        width: 40,
-        height: 4,
-      },
-    );
+  it("registers its keymap layer once", async () => {
+    const layer = vi.fn();
+    const api = createApi({ layer });
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
 
     await setup.renderOnce();
-    expect(registerLayer).toHaveBeenCalledTimes(2);
+    expect(layer).toHaveBeenCalledOnce();
 
     setup.renderer.destroy();
-    expect(unregisterCommands).toHaveBeenCalledOnce();
-    expect(unregisterBindings).toHaveBeenCalledOnce();
   });
 
   it("mounts a concrete root before persistence is available", async () => {
     const api = createApi({
-      projectCurrent: vi.fn(() => new Promise<never>(() => undefined)),
+      projectList: () => [],
+      projectSync: vi.fn(() => new Promise<never>(() => undefined)),
     });
-    const setup = await testRender(
-      () => <SessionTabs api={api} bindings={[]} />,
-      {
-        width: 40,
-        height: 4,
-      },
-    );
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 40,
+      height: 4,
+    });
 
     try {
       await setup.renderOnce();
@@ -137,13 +123,10 @@ describe("SessionTabs rendering", () => {
         tab("four", "Four"),
       ],
     });
-    const setup = await testRender(
-      () => <SessionTabs api={api} bindings={[]} />,
-      {
-        width: 66,
-        height: 6,
-      },
-    );
+    const setup = await testRender(() => <SessionTabs api={api} />, {
+      width: 66,
+      height: 6,
+    });
 
     try {
       const wideFrame = await setup.waitForFrame((frame) =>
@@ -178,7 +161,7 @@ describe("TabItem interaction", () => {
           session={undefined}
           width={14}
           active={true}
-          colors={colors}
+          colors={tabColors(fakeTheme)}
           onSelect={onSelect}
           onClose={onClose}
         />

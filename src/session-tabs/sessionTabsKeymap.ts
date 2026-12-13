@@ -1,15 +1,5 @@
-import type { PluginOptions } from "@opencode-ai/plugin";
-import {
-  createBindingLookup,
-  type TuiPluginApi,
-} from "@opencode-ai/plugin/tui";
-import { onCleanup } from "solid-js";
+import type { Context, KeymapCommand } from "@opencode/plugin/tui";
 import { PROJECT_NAME } from "../consts.js";
-
-export type TabBinding = ReturnType<
-  typeof createBindingLookup
->["bindings"][number];
-type TabBindingConfig = NonNullable<Parameters<typeof createBindingLookup>[0]>;
 
 type SessionTabsActions = {
   next: () => boolean;
@@ -18,7 +8,6 @@ type SessionTabsActions = {
 };
 
 type CommandDefinition = {
-  alias: string;
   action: keyof SessionTabsActions;
   name: string;
   title: string;
@@ -27,21 +16,18 @@ type CommandDefinition = {
 
 const commandDefinitions: CommandDefinition[] = [
   {
-    alias: "next",
     action: "next",
     name: `${PROJECT_NAME}.next`,
     title: "Next tab",
     desc: "Switch to the next tab",
   },
   {
-    alias: "previous",
     action: "previous",
     name: `${PROJECT_NAME}.previous`,
     title: "Previous tab",
     desc: "Switch to the previous tab",
   },
   {
-    alias: "close",
     action: "closeActive",
     name: `${PROJECT_NAME}.close`,
     title: "Close tab",
@@ -49,47 +35,23 @@ const commandDefinitions: CommandDefinition[] = [
   },
 ];
 
-const commandMap = Object.fromEntries(
-  commandDefinitions.map(({ alias, name }) => [alias, name]),
-);
-const commandNames = commandDefinitions.map(({ name }) => name);
-
-export function resolveTabBindings(
-  options: PluginOptions | undefined,
-): readonly TabBinding[] {
-  const config = options?.keybinds;
-  if (!config || typeof config !== "object" || Array.isArray(config)) return [];
-
-  return createBindingLookup(config as TabBindingConfig, {
-    commandMap,
-    bindingDefaults: ({ command }) => ({
-      desc: commandDefinitions.find(({ name }) => name === command)?.title,
-    }),
-  }).gather(PROJECT_NAME, commandNames);
-}
-
+// v2 keymap layers own their lifetime: the host removes the layer when the
+// component that created it is disposed, so no manual unregister is needed.
 export function createSessionTabsKeymap(
-  api: TuiPluginApi,
-  bindings: readonly TabBinding[],
+  api: Context,
   actions: SessionTabsActions,
 ) {
-  const unregisterCommands = api.keymap.registerLayer({
-    commands: commandDefinitions.map((command) => ({
-      name: command.name,
-      title: command.title,
-      desc: command.desc,
-      category: "Tabs",
-      namespace: "palette",
-      run: actions[command.action],
-    })),
-  });
-  const unregisterBindings = api.keymap.registerLayer({
-    mode: "base",
-    bindings,
-  });
+  const commands: KeymapCommand[] = commandDefinitions.map((command) => ({
+    id: command.name,
+    title: command.title,
+    description: command.desc,
+    group: "Tabs",
+    palette: true,
+    run: actions[command.action],
+  }));
 
-  onCleanup(() => {
-    unregisterBindings();
-    unregisterCommands();
-  });
+  api.keymap.layer(() => ({
+    commands,
+    bindings: commandDefinitions.map((command) => command.name),
+  }));
 }
