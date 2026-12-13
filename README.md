@@ -86,3 +86,25 @@ To enable keyboard navigation, configure the plugin with options:
 ```
 
 Restart OpenCode after changing the configuration.
+
+## Show or hide the tab bar
+
+The tab bar is visible by default, including when no tab is open. Set `tabBar`
+to `"hide"` to render nothing while keeping the tab commands in the command
+palette:
+
+```json
+{
+  "$schema": "https://opencode.ai/tui.json",
+  "plugin": [
+    [
+      "opencode-tabs",
+      {
+        "tabBar": "hide"
+      }
+    ]
+  ]
+}
+```
+
+Combine it with `keybinds` in the same options object if you need both.
