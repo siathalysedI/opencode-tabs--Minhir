@@ -2,12 +2,12 @@ import path from "node:path";
 
 import type { Context, LocationRef } from "@opencode/plugin/tui";
 import { batch, createEffect, createSignal, on, onCleanup } from "solid-js";
-import { PROJECT_NAME } from "./consts.js";
+import { PROJECT_NAME, STORAGE_SEGMENT } from "./consts.js";
 import { openTab, type Tab } from "./tabs.js";
 import { isRecord, isTimestamp } from "./utils.js";
 
 const PERSISTENCE_VERSION = 1;
-const STORAGE_KEY = `${PROJECT_NAME}:tabs`;
+const STORAGE_KEY = STORAGE_SEGMENT;
 
 export type TabScope = {
   projectID: string;

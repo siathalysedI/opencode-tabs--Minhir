@@ -2,6 +2,7 @@ import type { Context } from "@opencode/plugin/tui";
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
+import { STORAGE_SEGMENT } from "./consts.js";
 import {
   createPersistedTabs,
   parsePersistedTabs,
@@ -88,6 +89,11 @@ describe("persistence format", () => {
         directory: "/work/project/packages/api",
       }),
     ).toEqual({ projectID: "project-one", path: "packages/api" });
+  });
+
+  it("uses a single storage segment the runtime can namespace", () => {
+    expect(STORAGE_SEGMENT).toMatch(/^[a-z0-9-]+$/);
+    expect(STORAGE_SEGMENT).not.toContain(":");
   });
 });
 
@@ -318,6 +324,19 @@ describe("tab persistence", () => {
       first.dispose();
       if (previous === undefined) delete process.env.TERM_SESSION_ID;
       else process.env.TERM_SESSION_ID = previous;
+    }
+  });
+});
+
+describe("storage segment", () => {
+  it("passes the bare segment to storage.store", () => {
+    const storage = createStorage();
+    const store = vi.spyOn(storage, "store");
+    const { dispose } = mountPersistence(createApi({ storage }));
+    try {
+      expect(store).toHaveBeenCalledWith("tabs", expect.anything());
+    } finally {
+      dispose();
     }
   });
 });
