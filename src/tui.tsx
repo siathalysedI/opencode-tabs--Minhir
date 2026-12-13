@@ -6,7 +6,7 @@ export default Plugin.define({
   id: PROJECT_NAME,
   setup(context) {
     return context.ui.slot({
-      append: "app",
+      append: "session.composer.top",
       render: () => <SessionTabs api={context} />,
     });
   },
