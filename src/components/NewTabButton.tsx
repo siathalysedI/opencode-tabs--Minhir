@@ -1,8 +1,8 @@
-import type { TuiThemeCurrent } from "@opencode-ai/plugin/tui";
+import type { TabColors } from "../tabColors.js";
 import { NEW_TAB_BUTTON_WIDTH } from "../tabsLayout.js";
 
 type NewTabButtonProps = {
-  colors: TuiThemeCurrent;
+  colors: TabColors;
   onClick: () => void;
 };
 

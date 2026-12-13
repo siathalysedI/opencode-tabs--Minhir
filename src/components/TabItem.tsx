@@ -1,4 +1,3 @@
-import type { TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 import type { TextRenderable } from "@opentui/core";
 import {
   type Accessor,
@@ -8,6 +7,7 @@ import {
   Show,
 } from "solid-js";
 
+import type { TabColors } from "../tabColors.js";
 import {
   BUSY_SPINNER_FRAMES,
   type TabStatus,
@@ -48,11 +48,11 @@ function createAnimation({
 
 type TabItemProps = {
   tab: Tab;
-  session: ReturnType<TuiPluginApi["state"]["session"]["get"]>;
+  session: { readonly title?: string } | undefined;
   width: number;
   status?: TabStatus;
   active: boolean;
-  colors: TuiThemeCurrent;
+  colors: TabColors;
   onSelect: () => void;
   onClose: () => void;
 };
@@ -61,13 +61,13 @@ export function TabItem(props: TabItemProps) {
   const animationFrame = createAnimation({
     frameDurationMs: 80,
     numberOfFrames: BUSY_SPINNER_FRAMES.length,
-    active: () => props.status === "busy" || props.status === "retry",
+    active: () => props.status === "busy",
   });
   const [titleSize, setTitleSize] = createSignal({ width: 0, scrollWidth: 0 });
   const backgroundColor = () =>
     props.active ? props.colors.backgroundElement : props.colors.background;
   const title = () =>
-    props.session?.title.trim() ||
+    props.session?.title?.trim() ||
     props.tab.title.trim() ||
     props.tab.sessionID;
   const titleOverflows = () => {

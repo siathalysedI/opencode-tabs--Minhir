@@ -5,28 +5,28 @@ import { resolveTabStatus } from "./tabStatus.js";
 it("resolves execution state with user-attention precedence", () => {
   expect(
     resolveTabStatus({
-      status: undefined,
+      status: "idle",
       permissionCount: 0,
       questionCount: 0,
     }),
   ).toBeUndefined();
   expect(
     resolveTabStatus({
-      status: { type: "busy" },
+      status: "running",
       permissionCount: 0,
       questionCount: 0,
     }),
   ).toBe("busy");
   expect(
     resolveTabStatus({
-      status: { type: "busy" },
+      status: "running",
       permissionCount: 0,
       questionCount: 1,
     }),
   ).toBe("question");
   expect(
     resolveTabStatus({
-      status: { type: "retry", attempt: 1, message: "retry", next: 100 },
+      status: "running",
       permissionCount: 1,
       questionCount: 1,
     }),

@@ -1,9 +1,7 @@
-import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
-
-type SessionStatus = ReturnType<TuiPluginApi["state"]["session"]["status"]>;
-
-export type TabStatus = "permission" | "question" | "retry" | "busy";
+export type TabStatus = "permission" | "question" | "busy";
 export type TabStatusColor = "warning" | "accent" | "textMuted";
+
+type SessionStatus = "idle" | "running";
 
 export const BUSY_SPINNER_FRAMES = [
   "⠋",
@@ -21,7 +19,6 @@ export const BUSY_SPINNER_FRAMES = [
 const STATUS_COLORS = {
   permission: "warning",
   question: "accent",
-  retry: "warning",
   busy: "textMuted",
 } as const;
 
@@ -36,8 +33,7 @@ export function resolveTabStatus({
 }): TabStatus | undefined {
   if (permissionCount > 0) return "permission";
   if (questionCount > 0) return "question";
-  if (status?.type === "retry") return "retry";
-  if (status?.type === "busy") return "busy";
+  if (status === "running") return "busy";
 }
 
 export function tabStatusGlyph(status: TabStatus, frame = 0): string {
