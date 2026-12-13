@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import babel from "@rollup/plugin-babel";
 import { defineConfig } from "vitest/config";
 
@@ -16,4 +17,11 @@ export default defineConfig({
       ],
     }),
   ],
+  resolve: {
+    alias: {
+      "@opencode/plugin/tui": fileURLToPath(
+        new URL("./src/test/opencodePluginMock.ts", import.meta.url),
+      ),
+    },
+  },
 });

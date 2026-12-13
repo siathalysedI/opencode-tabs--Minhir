@@ -3,6 +3,7 @@ import { defineConfig } from "tsdown";
 
 export default defineConfig({
   entry: "src/tui.tsx",
+  deps: { neverBundle: ["@opencode/plugin/tui"] },
   plugins: [
     babel({
       babelHelpers: "bundled",

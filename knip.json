@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/**/*.spec.ts", "src/**/*.spec.tsx"],
+  "entry": ["src/**/*.spec.ts", "src/**/*.spec.tsx", "src/test/**/*.ts"],
   "tags": ["-lintignore"],
   "ignoreDependencies": ["@babel/preset-typescript", "babel-preset-solid"]
 }
