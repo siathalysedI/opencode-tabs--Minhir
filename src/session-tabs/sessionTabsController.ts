@@ -117,6 +117,11 @@ export function createSessionTabsController(api: Context) {
     ),
   );
 
+  const repliedPermissions = new Set<string>();
+  createEffect(() => {
+    autoApproveBackgroundPermissions(api, tabs(), repliedPermissions);
+  });
+
   const close = (sessionID: string) => {
     const currentTabs = tabs();
     const currentActiveRootID = activeRootID();
@@ -219,6 +224,50 @@ export function createSessionTabsController(api: Context) {
     previous: () => navigateBy(-1),
     closeActive,
   };
+}
+
+// OpenCode v2.5.1 applies autoaccept only inside the active session view, so
+// permissions raised by background tabs stall their runs until tab switch.
+function autoApproveBackgroundPermissions(
+  api: Context,
+  tabs: readonly Tab[],
+  replied: Set<string>,
+): void {
+  if (api.local?.permission?.mode !== "autoaccept") return;
+  const list = api.data.session.permission?.list;
+  const reply = api.data.session.permission?.reply;
+  if (!list || !reply) return;
+
+  const activeSessionID = routeSessionID(api.ui.router.current());
+  const hostHandled = new Set<string>();
+  if (activeSessionID) {
+    hostHandled.add(activeSessionID);
+    for (const familyID of api.data.session.family?.(activeSessionID) ?? []) {
+      hostHandled.add(familyID);
+    }
+  }
+
+  for (const tab of tabs) {
+    const sessionIDs = [
+      tab.sessionID,
+      ...(api.data.session.family?.(tab.sessionID) ?? []),
+    ];
+    for (const sessionID of sessionIDs) {
+      if (hostHandled.has(sessionID)) continue;
+      for (const request of list(sessionID) ?? []) {
+        if (request.metadata?.required === true) continue;
+        if (replied.has(request.id)) continue;
+        replied.add(request.id);
+        void reply({
+          sessionID,
+          requestID: request.id,
+          decision: "once",
+        }).catch(() => {
+          replied.delete(request.id);
+        });
+      }
+    }
+  }
 }
 
 async function resolveRootTab(

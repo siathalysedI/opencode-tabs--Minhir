@@ -63,6 +63,21 @@ declare module "@opencode/plugin/tui" {
     readonly canonical: string;
   }
 
+  export interface PermissionRequest {
+    readonly id: string;
+    readonly metadata?: {
+      readonly required?: boolean;
+      readonly [key: string]: unknown;
+    };
+  }
+
+  export interface PermissionReplyInput {
+    readonly sessionID: string;
+    readonly requestID: string;
+    readonly decision: "once" | "always" | "reject";
+    readonly message?: string;
+  }
+
   export interface Data {
     on(
       type: "session.deleted",
@@ -82,7 +97,8 @@ declare module "@opencode/plugin/tui" {
       // Metadata lookups are optional: some hosts do not publish them.
       status?(sessionID: string): "idle" | "running";
       readonly permission?: {
-        list?(sessionID: string): readonly unknown[] | undefined;
+        list?(sessionID: string): readonly PermissionRequest[] | undefined;
+        reply?(input: PermissionReplyInput): Promise<void>;
       };
       readonly form?: {
         list?(sessionID: string): readonly unknown[] | undefined;
@@ -153,6 +169,11 @@ declare module "@opencode/plugin/tui" {
     readonly keymap: Keymap;
     readonly storage: Storage;
     readonly ui: UI;
+    readonly local?: {
+      readonly permission?: {
+        readonly mode?: "prompt" | "autoaccept";
+      };
+    };
   }
 
   export namespace Plugin {

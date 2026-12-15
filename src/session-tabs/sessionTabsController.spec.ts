@@ -28,6 +28,9 @@ function createApi({
   sessionSync = vi.fn(async () => undefined),
   invalidate,
   root,
+  family,
+  local,
+  permission,
 }: {
   routeSessionID?: string;
   localSessions?: Record<string, LocalSession>;
@@ -37,6 +40,9 @@ function createApi({
   sessionSync?: (sessionID: string) => unknown;
   invalidate?: (sessionID: string) => void;
   root?: (sessionID: string) => string;
+  family?: (sessionID: string) => string[];
+  local?: Context["local"];
+  permission?: Context["data"]["session"]["permission"];
 }) {
   const navigate = vi.fn();
   const listeners = new Map<
@@ -74,6 +80,7 @@ function createApi({
   const [route, setRoute] = createSignal<Route>(initialRoute);
   const api = {
     options: {},
+    local,
     location: { directory: "/work/project" },
     theme: {},
     data: {
@@ -87,8 +94,9 @@ function createApi({
         },
         invalidate,
         root,
+        family,
         status: () => "idle" as const,
-        permission: { list: () => [] },
+        permission: permission ?? { list: () => [] },
         form: { list: () => [] },
       },
       project: { list: projectList, sync: projectSync },
@@ -800,6 +808,180 @@ describe("session tabs controller", () => {
       expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
         `old-${MAX_TABS}`,
       );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("auto-approves pending permissions of background tabs in autoaccept mode", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([
+        { sessionID: "background", title: "Background", lastActiveTs: 1 },
+        { sessionID: "active", title: "Active", lastActiveTs: 2 },
+      ]),
+    });
+    const reply = vi.fn(async () => undefined);
+    const permissions: Record<
+      string,
+      Array<{ id: string; metadata?: { required?: boolean } }>
+    > = {
+      background: [
+        { id: "req-background" },
+        { id: "req-required", metadata: { required: true } },
+      ],
+      "background-child": [{ id: "req-child" }],
+      active: [{ id: "req-active" }],
+    };
+    const { api } = createApi({
+      routeSessionID: "active",
+      localSessions: {
+        background: { id: "background", title: "Background" },
+        "background-child": {
+          id: "background-child",
+          title: "Background Child",
+          parentID: "background",
+        },
+        active: { id: "active", title: "Active" },
+        "active-child": {
+          id: "active-child",
+          title: "Active Child",
+          parentID: "active",
+        },
+      },
+      storage,
+      family: (sessionID) =>
+        sessionID === "background"
+          ? ["background-child"]
+          : sessionID === "active"
+            ? ["active-child"]
+            : [],
+      local: { permission: { mode: "autoaccept" } },
+      permission: {
+        list: (sessionID) => permissions[sessionID] ?? [],
+        reply,
+      },
+    });
+    const dispose = createRoot((dispose) => {
+      createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(reply).toHaveBeenCalledTimes(2);
+      });
+      expect(reply).toHaveBeenCalledWith({
+        sessionID: "background",
+        requestID: "req-background",
+        decision: "once",
+      });
+      expect(reply).toHaveBeenCalledWith({
+        sessionID: "background-child",
+        requestID: "req-child",
+        decision: "once",
+      });
+      expect(reply).not.toHaveBeenCalledWith(
+        expect.objectContaining({ requestID: "req-required" }),
+      );
+      expect(reply).not.toHaveBeenCalledWith(
+        expect.objectContaining({ requestID: "req-active" }),
+      );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("auto-approves a background permission that arrives after leaving", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([
+        { sessionID: "background", title: "Background", lastActiveTs: 1 },
+        { sessionID: "active", title: "Active", lastActiveTs: 2 },
+      ]),
+    });
+    const [permissions, setPermissions] = createSignal<
+      Record<string, Array<{ id: string }>>
+    >({});
+    const reply = vi.fn(async () => undefined);
+    const { api } = createApi({
+      routeSessionID: "active",
+      localSessions: {
+        background: { id: "background", title: "Background" },
+        active: { id: "active", title: "Active" },
+      },
+      storage,
+      local: { permission: { mode: "autoaccept" } },
+      permission: {
+        list: (sessionID) => permissions()[sessionID] ?? [],
+        reply,
+      },
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => expect(controller.tabs()).toHaveLength(2));
+      await Promise.resolve();
+      expect(reply).not.toHaveBeenCalled();
+
+      setPermissions({ background: [{ id: "req-late" }] });
+
+      await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+      expect(reply).toHaveBeenCalledWith({
+        sessionID: "background",
+        requestID: "req-late",
+        decision: "once",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("leaves permissions untouched when host mode is not autoaccept", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([
+        { sessionID: "background", title: "Background", lastActiveTs: 1 },
+        { sessionID: "active", title: "Active", lastActiveTs: 2 },
+      ]),
+    });
+    const reply = vi.fn(async () => undefined);
+    const { api } = createApi({
+      routeSessionID: "active",
+      localSessions: {
+        background: { id: "background", title: "Background" },
+        active: { id: "active", title: "Active" },
+      },
+      storage,
+      local: { permission: { mode: "prompt" } },
+      permission: {
+        list: (sessionID) =>
+          sessionID === "background" ? [{ id: "req-background" }] : [],
+        reply,
+      },
+    });
+    const dispose = createRoot((dispose) => {
+      createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(reply).not.toHaveBeenCalled();
     } finally {
       dispose();
     }
