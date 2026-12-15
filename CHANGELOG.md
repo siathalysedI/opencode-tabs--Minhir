@@ -5,6 +5,11 @@
 - Keep one shared tab list per TUI process and restore only the `MAX_RESTORED_TABS`
   (three) most recently active tabs, so switching tabs or opening subagent
   details no longer reopens every session kept from earlier runs.
+- Create the tab controller and keymap once per plugin instead of once per slot
+  mount, so remounts no longer restore the store again or register duplicate
+  keymap layers.
+- Prefer `TMUX_PANE`/`DMUX_PANE_ID` over `TERM_SESSION_ID` for the instance key,
+  and read the legacy shared key once so existing tmux tabs are not lost.
 - Force session sync and cache invalidation when opening or restoring tabs, and
   refresh tracked tabs on session and message update events so a second terminal
   sees new inputs and outputs.

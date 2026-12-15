@@ -61,7 +61,26 @@ export function tabStorageKey(scope: TabScope, instance: string): string {
 }
 
 // One TUI per terminal: instances sharing a project must not share tabs.
+// A tmux pane is the real instance: TERM_SESSION_ID is inherited by every pane
+// of one tmux client, so panes would otherwise share a single tab store.
 export function terminalInstanceID(
+  env: NodeJS.ProcessEnv = process.env,
+  pid: number = process.pid,
+): string {
+  return (
+    env.TMUX_PANE ||
+    env.DMUX_PANE_ID ||
+    env.TERM_SESSION_ID ||
+    env.ITERM_SESSION_ID ||
+    env.KITTY_WINDOW_ID ||
+    env.WEZTERM_PANE ||
+    `pid-${pid}`
+  );
+}
+
+// Instance priority before pane IDs won. Read its key once so switching does
+// not lose the tabs already stored under the shared tmux key.
+function legacyTerminalInstanceID(
   env: NodeJS.ProcessEnv = process.env,
   pid: number = process.pid,
 ): string {
@@ -140,7 +159,10 @@ export function createPersistedTabs(api: Context) {
   const shared = sharedTabsState(api);
   const { tabs, setTabs } = shared;
   const [loadedKey, setLoadedKey] = createSignal<string>();
-  const [storage, setStorage] = createSignal<{ key: string }>();
+  const [storage, setStorage] = createSignal<{
+    key: string;
+    legacyKey?: string;
+  }>();
   const restored = () => shared.restored;
   let requested = false;
 
@@ -152,8 +174,8 @@ export function createPersistedTabs(api: Context) {
 
     requested = true;
     void resolveStorageKey(api, location)
-      .then((key) => {
-        if (key) setStorage({ key });
+      .then((resolved) => {
+        if (resolved) setStorage(resolved);
       })
       .catch(() => undefined);
   });
@@ -162,7 +184,7 @@ export function createPersistedTabs(api: Context) {
     on(storage, (resolvedStorage) => {
       if (!resolvedStorage) return;
 
-      const { key } = resolvedStorage;
+      const { key, legacyKey } = resolvedStorage;
 
       if (shared.restored) {
         setLoadedKey(key);
@@ -170,10 +192,13 @@ export function createPersistedTabs(api: Context) {
       }
 
       if (!shared.restoring) {
+        const persisted =
+          store.entries[key] ??
+          (legacyKey ? store.entries[legacyKey] : undefined);
         shared.restoring = validateRestoredTabs(
           api,
           pruneTabs({
-            tabs: parsePersistedTabs(store.entries[key]).filter(
+            tabs: parsePersistedTabs(persisted).filter(
               (tab) => !shared.removedBeforeRestore.has(tab.sessionID),
             ),
             maxTabs: MAX_RESTORED_TABS,
@@ -229,17 +254,28 @@ function resolveLocation(api: Context): LocationRef | undefined {
 async function resolveStorageKey(
   api: Context,
   location: LocationRef,
-): Promise<string | undefined> {
+): Promise<{ key: string; legacyKey?: string } | undefined> {
   const directory = location.directory;
   if (!directory) return undefined;
 
   const project = await resolveProject(api, directory);
   if (!project) return undefined;
 
-  return tabStorageKey(
-    tabScope({ projectID: project.id, worktree: project.canonical, directory }),
-    terminalInstanceID(),
-  );
+  const scope = tabScope({
+    projectID: project.id,
+    worktree: project.canonical,
+    directory,
+  });
+  const instance = terminalInstanceID();
+  const legacyInstance = legacyTerminalInstanceID();
+
+  return {
+    key: tabStorageKey(scope, instance),
+    legacyKey:
+      legacyInstance === instance
+        ? undefined
+        : tabStorageKey(scope, legacyInstance),
+  };
 }
 
 async function resolveProject(api: Context, directory: string) {

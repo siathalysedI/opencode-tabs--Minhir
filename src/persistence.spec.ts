@@ -71,6 +71,15 @@ describe("persistence format", () => {
     expect(terminalInstanceID({ TERM_SESSION_ID: "term-1" }, 1)).toBe("term-1");
     expect(terminalInstanceID({ TMUX_PANE: "%2" }, 1)).toBe("%2");
     expect(terminalInstanceID({ DMUX_PANE_ID: "pane-3" }, 1)).toBe("pane-3");
+    expect(
+      terminalInstanceID({ TERM_SESSION_ID: "term-1", TMUX_PANE: "%2" }, 1),
+    ).toBe("%2");
+    expect(
+      terminalInstanceID(
+        { TERM_SESSION_ID: "term-1", DMUX_PANE_ID: "pane-3" },
+        1,
+      ),
+    ).toBe("pane-3");
     expect(terminalInstanceID({}, 42)).toBe("pid-42");
   });
 
@@ -372,6 +381,80 @@ describe("tab persistence", () => {
     }
   });
 
+  it("does not restore a tab removed while its validation is in flight", async () => {
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
+    const storage = createStorage({
+      [key]: persistedTabs([
+        tab("kept", "Kept", 1),
+        tab("closing", "Closing", 2),
+      ]),
+    });
+    const localSessions = {
+      kept: { id: "kept", title: "Kept" },
+      closing: { id: "closing", title: "Closing" },
+    };
+    let finishValidation!: () => void;
+    const sessionSync = vi.fn((sessionID: string) => {
+      if (sessionID !== "closing") return undefined;
+      return new Promise<void>((resolve) => {
+        finishValidation = resolve;
+      });
+    });
+    const api = createApi({ storage, localSessions, sessionSync });
+    const { persisted, dispose } = mountPersistence(api);
+
+    try {
+      await vi.waitFor(() =>
+        expect(sessionSync).toHaveBeenCalledWith("closing"),
+      );
+      persisted.removeTab("closing");
+      finishValidation();
+
+      await vi.waitFor(() => expect(persisted.restored()).toBe(true));
+      expect(persisted.tabs().map((item) => item.sessionID)).toEqual(["kept"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("migrates tabs from the legacy shared tmux key to the pane key", async () => {
+    vi.stubEnv("TMUX_PANE", "%9");
+    vi.stubEnv("TERM_SESSION_ID", "term-a");
+    vi.stubEnv("DMUX_PANE_ID", "");
+    vi.stubEnv("ITERM_SESSION_ID", "");
+    vi.stubEnv("KITTY_WINDOW_ID", "");
+    vi.stubEnv("WEZTERM_PANE", "");
+    const scope = { projectID: "project-one", path: "" };
+    const legacyKey = tabStorageKey(scope, "term-a");
+    const paneKey = tabStorageKey(scope, "%9");
+    const storage = createStorage({
+      [legacyKey]: persistedTabs([tab("kept", "Kept", 1)]),
+    });
+    const localSessions = { kept: { id: "kept", title: "Kept" } };
+    const { persisted, dispose } = mountPersistence(
+      createApi({ storage, localSessions }),
+    );
+
+    try {
+      await vi.waitFor(() => expect(persisted.restored()).toBe(true));
+      expect(persisted.tabs()).toEqual([tab("kept", "Kept", 1)]);
+
+      persisted.setTabs((tabs) => openTab({ tabs, tab: tab("new", "New", 2) }));
+      await vi.waitFor(() =>
+        expect(parsePersistedTabs(storage.value.entries[paneKey])).toEqual([
+          tab("kept", "Kept", 1),
+          tab("new", "New", 2),
+        ]),
+      );
+      expect(parsePersistedTabs(storage.value.entries[legacyKey])).toEqual([
+        tab("kept", "Kept", 1),
+      ]);
+    } finally {
+      dispose();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps two terminal instances of one project independent", async () => {
     const scope = { projectID: "project-one", path: "" };
     const keyA = tabStorageKey(scope, "term-a");
@@ -384,8 +467,9 @@ describe("tab persistence", () => {
       "a-one": { id: "a-one", title: "a-one" },
       "b-one": { id: "b-one", title: "b-one" },
     };
-    const previous = process.env.TERM_SESSION_ID;
-    process.env.TERM_SESSION_ID = "term-a";
+    vi.stubEnv("TMUX_PANE", "");
+    vi.stubEnv("DMUX_PANE_ID", "");
+    vi.stubEnv("TERM_SESSION_ID", "term-a");
     const first = mountPersistence(createApi({ storage, localSessions }));
 
     try {
@@ -423,8 +507,7 @@ describe("tab persistence", () => {
       }
     } finally {
       first.dispose();
-      if (previous === undefined) delete process.env.TERM_SESSION_ID;
-      else process.env.TERM_SESSION_ID = previous;
+      vi.unstubAllEnvs();
     }
   });
 });

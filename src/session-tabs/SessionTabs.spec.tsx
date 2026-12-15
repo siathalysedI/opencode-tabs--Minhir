@@ -1,6 +1,7 @@
 import type { Context } from "@opencode/plugin/tui";
 import { MouseButtons } from "@opentui/core/testing";
 import { testRender } from "@opentui/solid";
+import { createRoot, onCleanup } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { TabItem } from "../components/TabItem.jsx";
 import {
@@ -12,6 +13,7 @@ import { tabColors } from "../tabColors.js";
 import type { Tab } from "../tabs.js";
 import { createStorage, fakeTheme } from "../test/fakePlugin.js";
 import { SessionTabs } from "./SessionTabs.jsx";
+import { createSessionTabsController } from "./sessionTabsController.js";
 
 vi.mock("solid-js", async () => {
   // @ts-expect-error Solid does not publish declarations for this runtime entry.
@@ -87,24 +89,40 @@ const tab = (sessionID: string, title: string): Tab => ({
   lastActiveTs: 1,
 });
 
+async function renderSessionTabs(
+  api: Context,
+  options: { width: number; height: number },
+) {
+  const setup = await testRender(() => {
+    let disposeController = () => {};
+    const controller = createRoot((dispose) => {
+      disposeController = dispose;
+      return createSessionTabsController(api);
+    });
+    onCleanup(() => disposeController());
+    return <SessionTabs api={api} controller={controller} />;
+  }, options);
+
+  return setup;
+}
+
 describe("SessionTabs rendering", () => {
-  it("registers its keymap layer once", async () => {
+  it("does not register a keymap layer: the plugin setup owns it", async () => {
     const layer = vi.fn();
     const api = createApi({ layer });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
-      width: 40,
-      height: 4,
-    });
+    const setup = await renderSessionTabs(api, { width: 40, height: 4 });
 
-    await setup.renderOnce();
-    expect(layer).toHaveBeenCalledOnce();
-
-    setup.renderer.destroy();
+    try {
+      await setup.renderOnce();
+      expect(layer).not.toHaveBeenCalled();
+    } finally {
+      setup.renderer.destroy();
+    }
   });
 
   it("renders the bar and new-tab button with no tabs and no size event", async () => {
     const api = createApi();
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+    const setup = await renderSessionTabs(api, {
       width: 40,
       height: 4,
     });
@@ -118,17 +136,15 @@ describe("SessionTabs rendering", () => {
     }
   });
 
-  it("renders nothing but keeps its keymap when tabBar is hide", async () => {
-    const layer = vi.fn();
-    const api = createApi({ options: { tabBar: "hide" }, layer });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+  it("renders nothing when tabBar is hide", async () => {
+    const api = createApi({ options: { tabBar: "hide" } });
+    const setup = await renderSessionTabs(api, {
       width: 40,
       height: 4,
     });
 
     try {
       await setup.renderOnce();
-      expect(layer).toHaveBeenCalledOnce();
       expect(setup.renderer.root.getChildrenCount()).toBe(0);
     } finally {
       setup.renderer.destroy();
@@ -140,7 +156,7 @@ describe("SessionTabs rendering", () => {
       tabs: [tab("one", "One")],
       session: { status: undefined, permission: undefined, form: undefined },
     });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+    const setup = await renderSessionTabs(api, {
       width: 40,
       height: 4,
     });
@@ -173,7 +189,7 @@ describe("SessionTabs rendering", () => {
         },
       },
     });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+    const setup = await renderSessionTabs(api, {
       width: 40,
       height: 4,
     });
@@ -192,7 +208,7 @@ describe("SessionTabs rendering", () => {
       projectList: () => [],
       projectSync: vi.fn(() => new Promise<never>(() => undefined)),
     });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+    const setup = await renderSessionTabs(api, {
       width: 40,
       height: 4,
     });
@@ -212,7 +228,7 @@ describe("SessionTabs rendering", () => {
     const api = createApi({
       tabs: [tab("one", "One"), tab("two", "Two"), tab("three", "Three")],
     });
-    const setup = await testRender(() => <SessionTabs api={api} />, {
+    const setup = await renderSessionTabs(api, {
       width: 66,
       height: 6,
     });

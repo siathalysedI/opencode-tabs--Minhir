@@ -23,6 +23,10 @@ const SESSION_UPDATE_EVENTS = [
   "message.updated",
 ] as const;
 
+export type SessionTabsController = ReturnType<
+  typeof createSessionTabsController
+>;
+
 export function createSessionTabsController(api: Context) {
   const { tabs, setTabs, removeTab } = createPersistedTabs(api);
   const [activeRootID, setActiveRootID] = createSignal<string>();

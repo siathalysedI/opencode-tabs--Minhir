@@ -11,21 +11,17 @@ import {
   TAB_STRIP_PADDING,
   TABS_BOTTOM_MARGIN,
 } from "../tabsLayout.js";
-import { createSessionTabsController } from "./sessionTabsController.js";
-import { createSessionTabsKeymap } from "./sessionTabsKeymap.js";
+import type { SessionTabsController } from "./sessionTabsController.js";
 
 type SessionTabsProps = {
   api: Context;
+  controller: SessionTabsController;
 };
 
 export function SessionTabs(props: SessionTabsProps) {
-  const controller = createSessionTabsController(props.api);
-
-  createSessionTabsKeymap(props.api, controller);
-
   if (resolveTabBarVisibility(props.api.options) === "hide") return null;
 
-  const { tabs, activeRootID, close } = controller;
+  const { tabs, activeRootID, close } = props.controller;
   const colors = createMemo(() => tabColors(props.api.theme));
   const [boxWidth, setBoxWidth] = createSignal(DEFAULT_TUI_WIDTH);
   const tabWidth = createMemo(() =>
