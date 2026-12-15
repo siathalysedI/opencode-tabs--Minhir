@@ -210,12 +210,7 @@ describe("SessionTabs rendering", () => {
 
   it("reflows restored tabs through the real layout after resize", async () => {
     const api = createApi({
-      tabs: [
-        tab("one", "One"),
-        tab("two", "Two"),
-        tab("three", "Three"),
-        tab("four", "Four"),
-      ],
+      tabs: [tab("one", "One"), tab("two", "Two"), tab("three", "Three")],
     });
     const setup = await testRender(() => <SessionTabs api={api} />, {
       width: 66,
@@ -225,13 +220,12 @@ describe("SessionTabs rendering", () => {
     try {
       const wideFrame = await setup.waitForFrame(
         (frame) =>
-          ["One", "Two", "Three", "Four"].every((title) =>
-            frame.includes(title),
-          ) && tabLines(frame).length === 1,
+          ["One", "Two", "Three"].every((title) => frame.includes(title)) &&
+          tabLines(frame).length === 1,
       );
       expect(tabLines(wideFrame)).toHaveLength(1);
 
-      setup.resize(52, 6);
+      setup.resize(40, 6);
       const narrowFrame = await setup.waitForFrame((frame) => {
         const lines = tabLines(frame);
         return lines.length === 2 && lines[1]?.includes("Three") === true;
@@ -239,7 +233,6 @@ describe("SessionTabs rendering", () => {
       expect(tabLines(narrowFrame)[0]).toContain("One");
       expect(tabLines(narrowFrame)[0]).toContain("Two");
       expect(tabLines(narrowFrame)[1]).toContain("Three");
-      expect(tabLines(narrowFrame)[1]).toContain("Four");
       expect(tabLines(narrowFrame)[1]).toContain("+");
     } finally {
       setup.renderer.destroy();

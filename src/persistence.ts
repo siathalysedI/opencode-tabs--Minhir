@@ -1,13 +1,24 @@
 import path from "node:path";
 
 import type { Context, LocationRef } from "@opencode/plugin/tui";
-import { batch, createEffect, createSignal, on, onCleanup } from "solid-js";
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createSignal,
+  on,
+  type Setter,
+} from "solid-js";
 import { PROJECT_NAME, STORAGE_SEGMENT } from "./consts.js";
 import { openTab, pruneTabs, type Tab } from "./tabs.js";
 import { isRecord, isTimestamp } from "./utils.js";
 
 const PERSISTENCE_VERSION = 1;
 const STORAGE_KEY = STORAGE_SEGMENT;
+
+// The host's own session tabs keep the three most recent roots (`limit: 3`).
+// Restoring more resurrects sessions from earlier runs on every restart.
+export const MAX_RESTORED_TABS = 3;
 
 export type TabScope = {
   projectID: string;
@@ -94,15 +105,43 @@ export function persistedTabs(tabs: Tab[]): PersistedTabs {
   };
 }
 
+type SharedTabsState = {
+  tabs: Accessor<Tab[]>;
+  setTabs: Setter<Tab[]>;
+  restored: boolean;
+  restoring?: Promise<void>;
+  removedBeforeRestore: Set<string>;
+};
+
+// One tab list per TUI process. The strip remounts on every route change (tab
+// switch, subagent details) and a per-mount list would restore the whole
+// persisted history again and let stale views overwrite each other.
+const sharedTabsStates = new WeakMap<object, SharedTabsState>();
+
+function sharedTabsState(api: Context): SharedTabsState {
+  const existing = sharedTabsStates.get(api);
+  if (existing) return existing;
+
+  const [tabs, setTabs] = createSignal<Tab[]>([]);
+  const state: SharedTabsState = {
+    tabs,
+    setTabs,
+    restored: false,
+    removedBeforeRestore: new Set(),
+  };
+  sharedTabsStates.set(api, state);
+  return state;
+}
+
 export function createPersistedTabs(api: Context) {
   const [store, update] = api.storage.store<TabStore>(STORAGE_KEY, {
     initial: { entries: {} },
   });
-  const [tabs, setTabs] = createSignal<Tab[]>([]);
+  const shared = sharedTabsState(api);
+  const { tabs, setTabs } = shared;
   const [loadedKey, setLoadedKey] = createSignal<string>();
   const [storage, setStorage] = createSignal<{ key: string }>();
-  const removedBeforeRestore = new Set<string>();
-  const restored = () => loadedKey() !== undefined;
+  const restored = () => shared.restored;
   let requested = false;
 
   createEffect(() => {
@@ -121,36 +160,45 @@ export function createPersistedTabs(api: Context) {
 
   createEffect(
     on(storage, (resolvedStorage) => {
-      if (!resolvedStorage || restored()) return;
+      if (!resolvedStorage) return;
 
       const { key } = resolvedStorage;
-      const restoredTabs = parsePersistedTabs(store.entries[key]);
 
-      let cancelled = false;
-      onCleanup(() => {
-        cancelled = true;
-      });
+      if (shared.restored) {
+        setLoadedKey(key);
+        return;
+      }
 
-      void validateRestoredTabs(api, restoredTabs).then((validatedTabs) => {
-        if (cancelled) return;
-
-        batch(() => {
-          const restoredTabs = pruneTabs({
-            tabs: validatedTabs.filter(
-              (tab) => !removedBeforeRestore.has(tab.sessionID),
+      if (!shared.restoring) {
+        shared.restoring = validateRestoredTabs(
+          api,
+          pruneTabs({
+            tabs: parsePersistedTabs(store.entries[key]).filter(
+              (tab) => !shared.removedBeforeRestore.has(tab.sessionID),
             ),
-          });
-          setTabs((currentTabs) =>
-            currentTabs.reduce(
-              (mergedTabs, currentTab) =>
-                openTab({ tabs: mergedTabs, tab: currentTab }),
-              restoredTabs,
-            ),
-          );
-          removedBeforeRestore.clear();
-          setLoadedKey(key);
-        });
-      });
+            maxTabs: MAX_RESTORED_TABS,
+          }),
+        )
+          .then((validatedTabs) => {
+            batch(() => {
+              setTabs((currentTabs) =>
+                currentTabs.reduce(
+                  (mergedTabs, currentTab) =>
+                    openTab({ tabs: mergedTabs, tab: currentTab }),
+                  validatedTabs.filter(
+                    (tab) => !shared.removedBeforeRestore.has(tab.sessionID),
+                  ),
+                ),
+              );
+              shared.removedBeforeRestore.clear();
+              shared.restored = true;
+            });
+          })
+          .catch(() => undefined);
+      }
+
+      const restoring = shared.restoring;
+      void restoring.then(() => setLoadedKey(key));
     }),
   );
 
@@ -165,7 +213,7 @@ export function createPersistedTabs(api: Context) {
   });
 
   const removeTab = (sessionID: string) => {
-    if (!restored()) removedBeforeRestore.add(sessionID);
+    if (!restored()) shared.removedBeforeRestore.add(sessionID);
     setTabs((currentTabs) =>
       currentTabs.filter((tab) => tab.sessionID !== sessionID),
     );

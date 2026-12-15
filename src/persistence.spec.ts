@@ -5,13 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import { STORAGE_SEGMENT } from "./consts.js";
 import {
   createPersistedTabs,
+  MAX_RESTORED_TABS,
   parsePersistedTabs,
   persistedTabs,
   tabScope,
   tabStorageKey,
   terminalInstanceID,
 } from "./persistence.js";
-import { MAX_TABS, openTab, type Tab } from "./tabs.js";
+import { openTab, type Tab } from "./tabs.js";
 import { createStorage } from "./test/fakePlugin.js";
 
 vi.mock("solid-js", async () => {
@@ -204,16 +205,13 @@ describe("tab persistence", () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
     const storage = createStorage({
       [key]: persistedTabs([
-        tab("synced"),
-        tab("available"),
-        tab("missing"),
-        tab("server-error"),
-        tab("network-error"),
+        tab("synced", "synced", 1),
+        tab("missing", "missing", 2),
+        tab("server-error", "server-error", 3),
       ]),
     });
     const localSessions = { synced: { id: "synced", title: "synced" } };
     const sessionSync = vi.fn(async (sessionID: string) => {
-      if (sessionID === "available") return { id: sessionID, title: sessionID };
       if (sessionID === "missing") return undefined;
       throw new Error(sessionID);
     });
@@ -223,10 +221,8 @@ describe("tab persistence", () => {
     try {
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
       expect(persisted.tabs()).toEqual([
-        tab("synced"),
-        tab("available"),
-        tab("server-error"),
-        tab("network-error"),
+        tab("synced", "synced", 1),
+        tab("server-error", "server-error", 3),
       ]);
       expect(sessionSync).toHaveBeenCalledWith("synced");
       expect(sessionSync).toHaveBeenCalledWith("missing");
@@ -306,10 +302,13 @@ describe("tab persistence", () => {
 
   it("caps restored tabs by lastActiveTs keeping the newest", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
-    const restored = Array.from({ length: MAX_TABS + 3 }, (_, index) => {
-      const id = `tab-${index + 1}`;
-      return tab(id, id, index + 1);
-    });
+    const restored = Array.from(
+      { length: MAX_RESTORED_TABS + 3 },
+      (_, index) => {
+        const id = `tab-${index + 1}`;
+        return tab(id, id, index + 1);
+      },
+    );
     const storage = createStorage({ [key]: persistedTabs(restored) });
     const localSessions = Object.fromEntries(
       restored.map((item) => [item.sessionID, { id: item.sessionID }]),
@@ -319,12 +318,57 @@ describe("tab persistence", () => {
 
     try {
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
-      expect(persisted.tabs()).toHaveLength(MAX_TABS);
+      expect(persisted.tabs()).toHaveLength(MAX_RESTORED_TABS);
       expect(persisted.tabs().map((item) => item.sessionID)).toEqual(
         restored.slice(3).map((item) => item.sessionID),
       );
     } finally {
       dispose();
+    }
+  });
+
+  it("shares the tab list across mounts and restores only once", async () => {
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
+    const storage = createStorage({
+      [key]: persistedTabs([
+        tab("one", "One", 1),
+        tab("two", "Two", 2),
+        tab("three", "Three", 3),
+        tab("four", "Four", 4),
+      ]),
+    });
+    const localSessions = Object.fromEntries(
+      ["one", "two", "three", "four"].map((id) => [id, { id, title: id }]),
+    );
+    const sessionSync = vi.fn(async () => undefined);
+    const api = createApi({ storage, localSessions, sessionSync });
+    const first = mountPersistence(api);
+
+    try {
+      await vi.waitFor(() => expect(first.persisted.restored()).toBe(true));
+      expect(first.persisted.tabs().map((item) => item.sessionID)).toEqual([
+        "two",
+        "three",
+        "four",
+      ]);
+
+      first.persisted.removeTab("two");
+      sessionSync.mockClear();
+
+      const second = mountPersistence(api);
+      try {
+        await vi.waitFor(() => expect(second.persisted.restored()).toBe(true));
+        expect(second.persisted.tabs()).toEqual(first.persisted.tabs());
+        expect(second.persisted.tabs().map((item) => item.sessionID)).toEqual([
+          "three",
+          "four",
+        ]);
+        expect(sessionSync).not.toHaveBeenCalled();
+      } finally {
+        second.dispose();
+      }
+    } finally {
+      first.dispose();
     }
   });
 

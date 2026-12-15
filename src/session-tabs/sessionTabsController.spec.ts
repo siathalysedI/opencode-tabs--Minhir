@@ -3,6 +3,7 @@ import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  MAX_RESTORED_TABS,
   parsePersistedTabs,
   persistedTabs,
   tabStorageKey,
@@ -766,7 +767,7 @@ describe("session tabs controller", () => {
     }
   });
 
-  it("keeps recent tabs and the opened tab when opening over the cap", async () => {
+  it("restores only the most recent tabs plus the opened one", async () => {
     const key = tabStorageKey(
       { projectID: "project-one", path: "" },
       terminalInstanceID(),
@@ -796,7 +797,7 @@ describe("session tabs controller", () => {
 
     try {
       await vi.waitFor(() => {
-        expect(controller.tabs()).toHaveLength(MAX_TABS);
+        expect(controller.tabs()).toHaveLength(MAX_RESTORED_TABS + 1);
         expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
           "new-session",
         );
@@ -810,6 +811,133 @@ describe("session tabs controller", () => {
       );
     } finally {
       dispose();
+    }
+  });
+
+  it("opens only the routed session when a new session opens", async () => {
+    const { api, setRouteSessionID } = createApi({
+      routeSessionID: "root-a",
+      localSessions: {
+        "root-a": { id: "root-a", title: "Root A" },
+        "root-b": { id: "root-b", title: "Root B" },
+        "root-c": { id: "root-c", title: "Root C" },
+      },
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("root-a"));
+
+      setRouteSessionID("root-b");
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("root-b"));
+
+      expect(controller.tabs().map((tab) => tab.sessionID)).toEqual([
+        "root-a",
+        "root-b",
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not open other sessions when switching tabs", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([
+        { sessionID: "one", title: "One", lastActiveTs: 1 },
+        { sessionID: "two", title: "Two", lastActiveTs: 2 },
+        { sessionID: "three", title: "Three", lastActiveTs: 3 },
+      ]),
+    });
+    const { api, setRouteSessionID } = createApi({
+      routeSessionID: "one",
+      localSessions: {
+        one: { id: "one", title: "One" },
+        two: { id: "two", title: "Two" },
+        three: { id: "three", title: "Three" },
+      },
+      storage,
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("one"));
+      await vi.waitFor(() => expect(controller.tabs()).toHaveLength(3));
+
+      setRouteSessionID("two");
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("two"));
+      setRouteSessionID("three");
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("three"));
+
+      expect(controller.tabs().map((tab) => tab.sessionID)).toEqual([
+        "one",
+        "two",
+        "three",
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not restore closed tabs when a subagent view mounts again", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([
+        { sessionID: "root", title: "Root", lastActiveTs: 1 },
+        { sessionID: "other", title: "Other", lastActiveTs: 2 },
+      ]),
+    });
+    const { api } = createApi({
+      routeSessionID: "child",
+      localSessions: {
+        child: { id: "child", title: "Child", parentID: "root" },
+        root: { id: "root", title: "Root" },
+        other: { id: "other", title: "Other" },
+      },
+      storage,
+    });
+    let first!: ReturnType<typeof createSessionTabsController>;
+    const disposeFirst = createRoot((dispose) => {
+      first = createSessionTabsController(api);
+      return dispose;
+    });
+
+    await vi.waitFor(() =>
+      expect(first.tabs().map((tab) => tab.sessionID)).toEqual([
+        "root",
+        "other",
+      ]),
+    );
+    first.close("other");
+    await Promise.resolve();
+    disposeFirst();
+
+    let second!: ReturnType<typeof createSessionTabsController>;
+    const disposeSecond = createRoot((dispose) => {
+      second = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => expect(second.activeRootID()).toBe("root"));
+      await Promise.resolve();
+      expect(second.tabs().map((tab) => tab.sessionID)).toEqual(["root"]);
+    } finally {
+      disposeSecond();
     }
   });
 

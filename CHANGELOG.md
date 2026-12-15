@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Keep one shared tab list per TUI process and restore only the `MAX_RESTORED_TABS`
+  (three) most recently active tabs, so switching tabs or opening subagent
+  details no longer reopens every session kept from earlier runs.
 - Force session sync and cache invalidation when opening or restoring tabs, and
   refresh tracked tabs on session and message update events so a second terminal
   sees new inputs and outputs.
