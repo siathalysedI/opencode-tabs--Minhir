@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { closeTab, MAX_TABS, openTab, pruneTabs, type Tab } from "./tabs.js";
+import { closeTab, openTab, type Tab } from "./tabs.js";
 
 const tab = (sessionID: string, title = sessionID, lastActiveTs = 0): Tab => ({
   sessionID,
@@ -80,33 +80,17 @@ describe("tab lifecycle", () => {
     });
   });
 
-  it("keeps the active tab and the newest tabs when pruning", () => {
-    const tabs = Array.from({ length: MAX_TABS + 2 }, (_, index) =>
+  it("never drops a tab when opening another one", () => {
+    const tabs = Array.from({ length: 25 }, (_, index) =>
       tab(`tab-${index + 1}`, `Tab ${index + 1}`, index + 1),
     );
 
-    const pruned = pruneTabs({ tabs, activeTabId: "tab-1" });
+    const opened = openTab({ tabs, tab: tab("new", "New", 99) });
 
-    expect(pruned).toHaveLength(MAX_TABS);
-    expect(pruned.map((item) => item.sessionID)).toContain("tab-1");
-    expect(pruned.map((item) => item.sessionID)).toContain(
-      `tab-${MAX_TABS + 2}`,
-    );
-    expect(pruned.map((item) => item.sessionID)).not.toContain("tab-2");
-  });
-
-  it("keeps the opened tab and the latest opened tabs when opening over the cap", () => {
-    const tabs = Array.from({ length: MAX_TABS }, (_, index) =>
-      tab(`tab-${index + 1}`, `Tab ${index + 1}`, index + 1),
-    );
-
-    const opened = openTab({
-      tabs,
-      tab: tab("new", "New", MAX_TABS + 1),
-    });
-
-    expect(opened).toHaveLength(MAX_TABS);
-    expect(opened.map((item) => item.sessionID)).toContain("new");
-    expect(opened.map((item) => item.sessionID)).not.toContain("tab-1");
+    expect(opened).toHaveLength(tabs.length + 1);
+    expect(opened.map((item) => item.sessionID)).toEqual([
+      ...tabs.map((item) => item.sessionID),
+      "new",
+    ]);
   });
 });

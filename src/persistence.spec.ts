@@ -1,11 +1,10 @@
 import type { Context } from "@opencode/plugin/tui";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import { STORAGE_SEGMENT } from "./consts.js";
 import {
   createPersistedTabs,
-  MAX_RESTORED_TABS,
   parsePersistedTabs,
   persistedTabs,
   tabScope,
@@ -309,28 +308,72 @@ describe("tab persistence", () => {
     }
   });
 
-  it("caps restored tabs by lastActiveTs keeping the newest", async () => {
+  it("restores every persisted tab after a restart", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
-    const restored = Array.from(
-      { length: MAX_RESTORED_TABS + 3 },
-      (_, index) => {
-        const id = `tab-${index + 1}`;
-        return tab(id, id, index + 1);
-      },
-    );
-    const storage = createStorage({ [key]: persistedTabs(restored) });
+    const persistedTabsBefore = Array.from({ length: 6 }, (_, index) => {
+      return tab(`tab-${index + 1}`, `Tab ${index + 1}`, index + 1);
+    });
+    const storage = createStorage({
+      [key]: persistedTabs(persistedTabsBefore),
+    });
     const localSessions = Object.fromEntries(
-      restored.map((item) => [item.sessionID, { id: item.sessionID }]),
+      persistedTabsBefore.map((item) => [
+        item.sessionID,
+        { id: item.sessionID },
+      ]),
     );
     const api = createApi({ storage, localSessions });
     const { persisted, dispose } = mountPersistence(api);
 
     try {
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
-      expect(persisted.tabs()).toHaveLength(MAX_RESTORED_TABS);
-      expect(persisted.tabs().map((item) => item.sessionID)).toEqual(
-        restored.slice(3).map((item) => item.sessionID),
+      expect(persisted.tabs()).toEqual(persistedTabsBefore);
+      expect(parsePersistedTabs(storage.value.entries[key])).toEqual(
+        persistedTabsBefore,
       );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("resolves the storage key once the project list arrives after setup", async () => {
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
+    const storage = createStorage({
+      [key]: persistedTabs([
+        tab("one", "One", 1),
+        tab("two", "Two", 2),
+        tab("three", "Three", 3),
+      ]),
+    });
+    const localSessions = Object.fromEntries(
+      ["one", "two", "three"].map((id) => [id, { id, title: id }]),
+    );
+    const [projects, setProjects] = createSignal<
+      Array<{ id: string; canonical: string }>
+    >([]);
+    // The TUI boots before the data layer knows the launch project: the first
+    // sync leaves the list empty and only a later render fills it in.
+    const projectSync = vi.fn(async () => undefined);
+    const api = createApi({
+      storage,
+      localSessions,
+      projectList: () => projects(),
+      projectSync,
+    });
+    const { persisted, dispose } = mountPersistence(api);
+
+    try {
+      await vi.waitFor(() => expect(projectSync).toHaveBeenCalledOnce());
+      expect(persisted.tabs()).toEqual([]);
+
+      setProjects([{ id: "project-one", canonical: "/work/project" }]);
+
+      await vi.waitFor(() => expect(persisted.restored()).toBe(true));
+      expect(persisted.tabs().map((item) => item.sessionID)).toEqual([
+        "one",
+        "two",
+        "three",
+      ]);
     } finally {
       dispose();
     }
@@ -356,6 +399,7 @@ describe("tab persistence", () => {
     try {
       await vi.waitFor(() => expect(first.persisted.restored()).toBe(true));
       expect(first.persisted.tabs().map((item) => item.sessionID)).toEqual([
+        "one",
         "two",
         "three",
         "four",
@@ -369,6 +413,7 @@ describe("tab persistence", () => {
         await vi.waitFor(() => expect(second.persisted.restored()).toBe(true));
         expect(second.persisted.tabs()).toEqual(first.persisted.tabs());
         expect(second.persisted.tabs().map((item) => item.sessionID)).toEqual([
+          "one",
           "three",
           "four",
         ]);

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { Context, LocationRef } from "@opencode/plugin/tui";
+import type { Context, LocationRef, Project } from "@opencode/plugin/tui";
 import {
   type Accessor,
   batch,
@@ -10,15 +10,11 @@ import {
   type Setter,
 } from "solid-js";
 import { PROJECT_NAME, STORAGE_SEGMENT } from "./consts.js";
-import { openTab, pruneTabs, type Tab } from "./tabs.js";
+import { openTab, type Tab } from "./tabs.js";
 import { isRecord, isTimestamp } from "./utils.js";
 
 const PERSISTENCE_VERSION = 1;
 const STORAGE_KEY = STORAGE_SEGMENT;
-
-// The host's own session tabs keep the three most recent roots (`limit: 3`).
-// Restoring more resurrects sessions from earlier runs on every restart.
-export const MAX_RESTORED_TABS = 3;
 
 export type TabScope = {
   projectID: string;
@@ -164,20 +160,32 @@ export function createPersistedTabs(api: Context) {
     legacyKey?: string;
   }>();
   const restored = () => shared.restored;
-  let requested = false;
+  let projectSyncRequested = false;
 
+  // The plugin sets up before the data layer necessarily knows the project of
+  // the launch directory, so the key is resolved again on every data change
+  // until it is found. Resolving it once left the strip empty for the process.
   createEffect(() => {
-    if (requested) return;
+    if (storage()) return;
 
+    const projects = listProjects(api);
     const location = resolveLocation(api);
-    if (!location) return;
+    const resolved = location
+      ? resolveStorageKey(projects, location)
+      : undefined;
 
-    requested = true;
-    void resolveStorageKey(api, location)
-      .then((resolved) => {
-        if (resolved) setStorage(resolved);
-      })
-      .catch(() => undefined);
+    if (resolved) {
+      setStorage(resolved);
+      return;
+    }
+
+    if (projectSyncRequested) return;
+    projectSyncRequested = true;
+    try {
+      void api.data.project.sync().catch(() => undefined);
+    } catch {
+      // A host without a project API must not break the strip.
+    }
   });
 
   createEffect(
@@ -197,12 +205,9 @@ export function createPersistedTabs(api: Context) {
           (legacyKey ? store.entries[legacyKey] : undefined);
         shared.restoring = validateRestoredTabs(
           api,
-          pruneTabs({
-            tabs: parsePersistedTabs(persisted).filter(
-              (tab) => !shared.removedBeforeRestore.has(tab.sessionID),
-            ),
-            maxTabs: MAX_RESTORED_TABS,
-          }),
+          parsePersistedTabs(persisted).filter(
+            (tab) => !shared.removedBeforeRestore.has(tab.sessionID),
+          ),
         )
           .then((validatedTabs) => {
             batch(() => {
@@ -248,17 +253,29 @@ export function createPersistedTabs(api: Context) {
 }
 
 function resolveLocation(api: Context): LocationRef | undefined {
-  return api.location ?? api.data.location.default();
+  try {
+    return api.location ?? api.data.location.default();
+  } catch {
+    return undefined;
+  }
 }
 
-async function resolveStorageKey(
-  api: Context,
+function listProjects(api: Context): readonly Project[] {
+  try {
+    return api.data.project.list();
+  } catch {
+    return [];
+  }
+}
+
+function resolveStorageKey(
+  projects: readonly Project[],
   location: LocationRef,
-): Promise<{ key: string; legacyKey?: string } | undefined> {
+): { key: string; legacyKey?: string } | undefined {
   const directory = location.directory;
   if (!directory) return undefined;
 
-  const project = await resolveProject(api, directory);
+  const project = matchProject(projects, directory);
   if (!project) return undefined;
 
   const scope = tabScope({
@@ -278,23 +295,7 @@ async function resolveStorageKey(
   };
 }
 
-async function resolveProject(api: Context, directory: string) {
-  const cached = matchProject(api.data.project.list(), directory);
-  if (cached) return cached;
-
-  try {
-    await api.data.project.sync();
-  } catch {
-    return undefined;
-  }
-
-  return matchProject(api.data.project.list(), directory);
-}
-
-function matchProject(
-  projects: Array<{ id: string; canonical: string }>,
-  directory: string,
-) {
+function matchProject(projects: readonly Project[], directory: string) {
   const normalized = directory.replaceAll("\\", "/");
 
   return projects

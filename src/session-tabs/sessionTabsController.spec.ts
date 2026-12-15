@@ -3,13 +3,11 @@ import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  MAX_RESTORED_TABS,
   parsePersistedTabs,
   persistedTabs,
   tabStorageKey,
   terminalInstanceID,
 } from "../persistence.js";
-import { MAX_TABS } from "../tabs.js";
 import { createStorage } from "../test/fakePlugin.js";
 import { createSessionTabsController } from "./sessionTabsController.js";
 
@@ -767,12 +765,12 @@ describe("session tabs controller", () => {
     }
   });
 
-  it("restores only the most recent tabs plus the opened one", async () => {
+  it("restores every persisted tab plus the opened one", async () => {
     const key = tabStorageKey(
       { projectID: "project-one", path: "" },
       terminalInstanceID(),
     );
-    const restored = Array.from({ length: MAX_TABS }, (_, index) => {
+    const restored = Array.from({ length: 12 }, (_, index) => {
       const id = `old-${index + 1}`;
       return { sessionID: id, title: id, lastActiveTs: index + 1 };
     });
@@ -797,18 +795,18 @@ describe("session tabs controller", () => {
 
     try {
       await vi.waitFor(() => {
-        expect(controller.tabs()).toHaveLength(MAX_RESTORED_TABS + 1);
+        expect(controller.tabs()).toHaveLength(restored.length + 1);
         expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
           "new-session",
         );
-        expect(controller.tabs().map((tab) => tab.sessionID)).not.toContain(
-          "old-1",
-        );
       });
       expect(controller.activeRootID()).toBe("new-session");
-      expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
-        `old-${MAX_TABS}`,
-      );
+      expect(
+        controller
+          .tabs()
+          .map((tab) => tab.sessionID)
+          .slice(0, 12),
+      ).toEqual(restored.map((item) => item.sessionID));
     } finally {
       dispose();
     }
