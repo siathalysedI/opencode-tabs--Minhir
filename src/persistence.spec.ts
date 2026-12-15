@@ -209,7 +209,7 @@ describe("tab persistence", () => {
     }
   });
 
-  it("drops only restored tabs confirmed missing by the current server", async () => {
+  it("keeps restored tabs the server has not loaded yet", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
     const storage = createStorage({
       [key]: persistedTabs([
@@ -230,6 +230,7 @@ describe("tab persistence", () => {
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
       expect(persisted.tabs()).toEqual([
         tab("synced", "synced", 1),
+        tab("missing", "missing", 2),
         tab("server-error", "server-error", 3),
       ]);
       expect(sessionSync).toHaveBeenCalledWith("synced");
@@ -336,7 +337,7 @@ describe("tab persistence", () => {
     }
   });
 
-  it("resolves the storage key once the project list arrives after setup", async () => {
+  it("restores the stored tabs before the project list arrives", async () => {
     const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
     const storage = createStorage({
       [key]: persistedTabs([
@@ -348,15 +349,64 @@ describe("tab persistence", () => {
     const localSessions = Object.fromEntries(
       ["one", "two", "three"].map((id) => [id, { id, title: id }]),
     );
-    const [projects, setProjects] = createSignal<
-      Array<{ id: string; canonical: string }>
-    >([]);
-    // The TUI boots before the data layer knows the launch project: the first
-    // sync leaves the list empty and only a later render fills it in.
+    // The TUI boots before the data layer knows the launch project: the key is
+    // recovered from the launch path and this terminal's stored entries.
     const projectSync = vi.fn(async () => undefined);
     const api = createApi({
       storage,
       localSessions,
+      projectList: () => [],
+      projectSync,
+    });
+    const { persisted, dispose } = mountPersistence(api);
+
+    try {
+      await vi.waitFor(() => expect(persisted.restored()).toBe(true));
+      expect(persisted.tabs().map((item) => item.sessionID)).toEqual([
+        "one",
+        "two",
+        "three",
+      ]);
+      expect(projectSync).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not restore a stored entry from another relative path", async () => {
+    const key = tabStorageKey(
+      { projectID: "other-project", path: "other-project" },
+      instance,
+    );
+    const storage = createStorage({
+      [key]: persistedTabs([tab("other")]),
+    });
+    const projectSync = vi.fn(async () => undefined);
+    const api = createApi({
+      storage,
+      projectList: () => [],
+      projectSync,
+    });
+    const { persisted, dispose } = mountPersistence(api);
+
+    try {
+      await vi.waitFor(() => expect(projectSync).toHaveBeenCalledOnce());
+      expect(persisted.restored()).toBe(false);
+      expect(persisted.tabs()).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("resolves the storage key once the project list arrives after setup", async () => {
+    const key = tabStorageKey({ projectID: "project-one", path: "" }, instance);
+    const storage = createStorage();
+    const [projects, setProjects] = createSignal<
+      Array<{ id: string; canonical: string }>
+    >([]);
+    const projectSync = vi.fn(async () => undefined);
+    const api = createApi({
+      storage,
       projectList: () => projects(),
       projectSync,
     });
@@ -364,16 +414,17 @@ describe("tab persistence", () => {
 
     try {
       await vi.waitFor(() => expect(projectSync).toHaveBeenCalledOnce());
-      expect(persisted.tabs()).toEqual([]);
+      expect(persisted.restored()).toBe(false);
 
       setProjects([{ id: "project-one", canonical: "/work/project" }]);
 
       await vi.waitFor(() => expect(persisted.restored()).toBe(true));
-      expect(persisted.tabs().map((item) => item.sessionID)).toEqual([
-        "one",
-        "two",
-        "three",
-      ]);
+      persisted.setTabs((tabs) => openTab({ tabs, tab: tab("one", "One", 1) }));
+      await vi.waitFor(() =>
+        expect(parsePersistedTabs(storage.value.entries[key])).toEqual([
+          tab("one", "One", 1),
+        ]),
+      );
     } finally {
       dispose();
     }

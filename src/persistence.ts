@@ -171,7 +171,7 @@ export function createPersistedTabs(api: Context) {
     const projects = listProjects(api);
     const location = resolveLocation(api);
     const resolved = location
-      ? resolveStorageKey(projects, location)
+      ? resolveStorageKey(projects, location, store.entries)
       : undefined;
 
     if (resolved) {
@@ -271,20 +271,25 @@ function listProjects(api: Context): readonly Project[] {
 function resolveStorageKey(
   projects: readonly Project[],
   location: LocationRef,
+  entries: Record<string, unknown>,
 ): { key: string; legacyKey?: string } | undefined {
   const directory = location.directory;
   if (!directory) return undefined;
 
-  const project = matchProject(projects, directory);
-  if (!project) return undefined;
-
-  const scope = tabScope({
-    projectID: project.id,
-    worktree: project.canonical,
-    directory,
-  });
   const instance = terminalInstanceID();
   const legacyInstance = legacyTerminalInstanceID();
+  const project = matchProject(projects, directory);
+  // The data layer may not know the launch project yet. The launch path plus
+  // this terminal's stored entries still identify the tab list, so restore it
+  // instead of waiting a whole process for the project list.
+  const scope = project
+    ? tabScope({
+        projectID: project.id,
+        worktree: project.canonical,
+        directory,
+      })
+    : storedScope(entries, directory, instance, legacyInstance);
+  if (!scope) return undefined;
 
   return {
     key: tabStorageKey(scope, instance),
@@ -293,6 +298,80 @@ function resolveStorageKey(
         ? undefined
         : tabStorageKey(scope, legacyInstance),
   };
+}
+
+// Recover the scope of a stored entry from its key when the project list is
+// still empty: the instance must be this terminal and the relative path must
+// fit the launch directory.
+function storedScope(
+  entries: Record<string, unknown>,
+  directory: string,
+  instance: string,
+  legacyInstance: string,
+): TabScope | undefined {
+  const normalized = directory.replaceAll("\\", "/").replace(/\/+$/, "");
+  let best: { scope: TabScope; rank: number; active: number } | undefined;
+
+  for (const [key, value] of Object.entries(entries)) {
+    const parsed = parseStorageKey(key);
+    if (!parsed) continue;
+    if (parsed.instance !== instance && parsed.instance !== legacyInstance) {
+      continue;
+    }
+    if (parsed.scope.path && !normalized.endsWith(`/${parsed.scope.path}`)) {
+      continue;
+    }
+
+    const rank =
+      (parsed.instance === instance ? 2 : 0) + (parsed.scope.path ? 1 : 0);
+    const active = latestActivity(value);
+    if (
+      !best ||
+      rank > best.rank ||
+      (rank === best.rank && active > best.active)
+    ) {
+      best = { scope: parsed.scope, rank, active };
+    }
+  }
+
+  return best?.scope;
+}
+
+function parseStorageKey(
+  key: string,
+): { scope: TabScope; instance: string } | undefined {
+  const parts = key.split(":");
+  if (parts.length !== 6) return undefined;
+  const [name, kind, version, projectID, path, instance] = parts;
+  if (
+    name !== PROJECT_NAME ||
+    kind !== "tabs" ||
+    version !== `v${PERSISTENCE_VERSION}` ||
+    projectID === undefined ||
+    path === undefined ||
+    instance === undefined
+  ) {
+    return undefined;
+  }
+
+  try {
+    return {
+      scope: {
+        projectID: decodeURIComponent(projectID),
+        path: decodeURIComponent(path),
+      },
+      instance: decodeURIComponent(instance),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function latestActivity(value: unknown): number {
+  return parsePersistedTabs(value).reduce(
+    (latest, tab) => Math.max(latest, tab.lastActiveTs),
+    0,
+  );
 }
 
 function matchProject(projects: readonly Project[], directory: string) {
@@ -306,20 +385,22 @@ function matchProject(projects: readonly Project[], directory: string) {
     .sort((a, b) => b.canonical.length - a.canonical.length)[0];
 }
 
+// Warm the session cache before rendering the restored tabs. A session the
+// server has not loaded yet (or a failing sync) must never delete the user's
+// tab: only an explicit close does.
 async function validateRestoredTabs(api: Context, tabs: Tab[]): Promise<Tab[]> {
-  const validated = await Promise.all(
+  return Promise.all(
     tabs.map(async (tab) => {
       try {
         api.data.session.invalidate?.(tab.sessionID);
         await api.data.session.sync(tab.sessionID);
-        return api.data.session.get(tab.sessionID) ? tab : undefined;
+        const session = api.data.session.get(tab.sessionID);
+        return session ? { ...tab, title: session.title ?? tab.title } : tab;
       } catch {
         return tab;
       }
     }),
   );
-
-  return validated.filter((tab): tab is Tab => tab !== undefined);
 }
 
 function isTab(value: unknown): value is Tab {
