@@ -12,6 +12,7 @@ import {
   TABS_BOTTOM_MARGIN,
 } from "../tabsLayout.js";
 import type { SessionTabsController } from "./sessionTabsController.js";
+import { createSessionTabsKeymap } from "./sessionTabsKeymap.js";
 
 type SessionTabsProps = {
   api: Context;
@@ -19,6 +20,8 @@ type SessionTabsProps = {
 };
 
 export function SessionTabs(props: SessionTabsProps) {
+  createSessionTabsKeymap(props.api, props.controller);
+
   if (resolveTabBarVisibility(props.api.options) === "hide") return null;
 
   const { tabs, activeRootID, close } = props.controller;

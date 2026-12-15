@@ -107,14 +107,14 @@ async function renderSessionTabs(
 }
 
 describe("SessionTabs rendering", () => {
-  it("does not register a keymap layer: the plugin setup owns it", async () => {
+  it("registers the keymap layer inside the slot provider", async () => {
     const layer = vi.fn();
     const api = createApi({ layer });
     const setup = await renderSessionTabs(api, { width: 40, height: 4 });
 
     try {
       await setup.renderOnce();
-      expect(layer).not.toHaveBeenCalled();
+      expect(layer).toHaveBeenCalledOnce();
     } finally {
       setup.renderer.destroy();
     }

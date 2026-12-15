@@ -84,13 +84,12 @@ describe("tui plugin", () => {
     });
   });
 
-  it("creates one controller and keymap per plugin across slot remounts", () => {
+  it("creates one controller per plugin across slot remounts", () => {
     renderedStrips.length = 0;
-    const { context, layer, store, render, disposeSlot } = createContext();
+    const { context, store, render, disposeSlot } = createContext();
 
     const cleanup = plugin.setup(context);
 
-    expect(layer).toHaveBeenCalledOnce();
     expect(store).toHaveBeenCalledOnce();
 
     render();
@@ -98,7 +97,6 @@ describe("tui plugin", () => {
 
     expect(renderedStrips).toHaveLength(2);
     expect(renderedStrips[0]?.controller).toBe(renderedStrips[1]?.controller);
-    expect(layer).toHaveBeenCalledOnce();
     expect(store).toHaveBeenCalledOnce();
 
     if (typeof cleanup === "function") cleanup();
