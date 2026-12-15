@@ -12,10 +12,47 @@ type RouteTask = {
   suppressedRootIDs: Set<string>;
 };
 
+// Verified on OpenCode v2.5.1 event bus schemas and built-in plugins.
+const SESSION_UPDATE_EVENTS = [
+  "session.updated",
+  "session.renamed",
+  "session.created",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.interrupted",
+  "message.updated",
+] as const;
+
 export function createSessionTabsController(api: Context) {
   const { tabs, setTabs, removeTab } = createPersistedTabs(api);
   const [activeRootID, setActiveRootID] = createSignal<string>();
   let currentTask: RouteTask | undefined;
+  let disposed = false;
+
+  const refreshSession = (event: {
+    readonly data?: { readonly sessionID?: unknown };
+  }) => {
+    const sessionID = event?.data?.sessionID;
+    if (typeof sessionID !== "string") return;
+    if (!tabs().some((tab) => tab.sessionID === sessionID)) return;
+
+    api.data.session.invalidate?.(sessionID);
+    void api.data.session
+      .sync(sessionID)
+      .then(() => {
+        if (disposed) return;
+        const session = api.data.session.get(sessionID);
+        if (!session) return;
+        setTabs((currentTabs) =>
+          currentTabs.map((tab) =>
+            tab.sessionID === sessionID
+              ? { ...tab, title: session.title ?? tab.title }
+              : tab,
+          ),
+        );
+      })
+      .catch(() => undefined);
+  };
 
   const unsubscribeFromSessionDeleted = api.data.on(
     "session.deleted",
@@ -28,9 +65,14 @@ export function createSessionTabsController(api: Context) {
       }
     },
   );
+  const unsubscribeFromSessionUpdates = SESSION_UPDATE_EVENTS.map((type) =>
+    api.data.on(type, refreshSession),
+  );
   onCleanup(() => {
+    disposed = true;
     currentTask = undefined;
     unsubscribeFromSessionDeleted();
+    for (const unsubscribe of unsubscribeFromSessionUpdates) unsubscribe();
   });
 
   createEffect(
@@ -189,14 +231,18 @@ async function resolveRootTab(
   try {
     while (!seen.has(currentID)) {
       seen.add(currentID);
-      let session = api.data.session.get(currentID);
-
-      if (!session) {
-        await api.data.session.sync(currentID);
-        session = api.data.session.get(currentID);
-      }
+      api.data.session.invalidate?.(currentID);
+      await api.data.session.sync(currentID);
+      const session = api.data.session.get(currentID);
 
       if (!session) return undefined;
+
+      const hostRootID = api.data.session.root?.(currentID);
+      if (hostRootID && hostRootID !== currentID && !seen.has(hostRootID)) {
+        currentID = hostRootID;
+        continue;
+      }
+
       if (!session.parentID) {
         return { sessionID: session.id, title: session.title ?? session.id };
       }

@@ -75,6 +75,10 @@ declare module "@opencode/plugin/tui" {
       list(): SessionInfo[];
       get(sessionID: string): SessionInfo | undefined;
       sync(sessionID: string): Promise<void>;
+      // Root/family and cache invalidation are optional: some hosts do not publish them.
+      root?(sessionID: string): string;
+      family?(sessionID: string): string[];
+      invalidate?(sessionID: string): void;
       // Metadata lookups are optional: some hosts do not publish them.
       status?(sessionID: string): "idle" | "running";
       readonly permission?: {

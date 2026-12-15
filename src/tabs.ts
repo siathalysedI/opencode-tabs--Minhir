@@ -11,12 +11,56 @@ type CloseResult = {
   target?: CloseTarget;
 };
 
-export function openTab({ tabs, tab }: { tabs: Tab[]; tab: Tab }): Tab[] {
+export const MAX_TABS = 10;
+
+export function openTab({
+  tabs,
+  tab,
+  activeTabId,
+}: {
+  tabs: Tab[];
+  tab: Tab;
+  activeTabId?: string;
+}): Tab[] {
   const exists = !!tabs.find((item) => item.sessionID === tab.sessionID);
+  const nextTabs = exists
+    ? tabs.map((item) => (item.sessionID === tab.sessionID ? tab : item))
+    : [...tabs, tab];
 
-  if (!exists) return [...tabs, tab];
+  return pruneTabs({
+    tabs: nextTabs,
+    activeTabId: activeTabId ?? tab.sessionID,
+  });
+}
 
-  return tabs.map((item) => (item.sessionID === tab.sessionID ? tab : item));
+export function pruneTabs({
+  tabs,
+  activeTabId,
+  maxTabs = MAX_TABS,
+}: {
+  tabs: Tab[];
+  activeTabId?: string;
+  maxTabs?: number;
+}): Tab[] {
+  if (tabs.length <= maxTabs) return tabs;
+
+  const limit = Math.max(1, maxTabs);
+  const activeTab = tabs.find((tab) => tab.sessionID === activeTabId);
+  const keep = new Set<string>();
+  if (activeTab) keep.add(activeTab.sessionID);
+
+  const recentTabs = tabs
+    .map((tab, index) => ({ tab, index }))
+    .filter(({ tab }) => tab.sessionID !== activeTab?.sessionID)
+    .sort(
+      (a, b) => b.tab.lastActiveTs - a.tab.lastActiveTs || a.index - b.index,
+    );
+
+  for (const { tab } of recentTabs.slice(0, Math.max(0, limit - keep.size))) {
+    keep.add(tab.sessionID);
+  }
+
+  return tabs.filter((tab) => keep.has(tab.sessionID));
 }
 
 export function closeTab({

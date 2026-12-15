@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Context, LocationRef } from "@opencode/plugin/tui";
 import { batch, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { PROJECT_NAME, STORAGE_SEGMENT } from "./consts.js";
-import { openTab, type Tab } from "./tabs.js";
+import { openTab, pruneTabs, type Tab } from "./tabs.js";
 import { isRecord, isTimestamp } from "./utils.js";
 
 const PERSISTENCE_VERSION = 1;
@@ -135,13 +135,16 @@ export function createPersistedTabs(api: Context) {
         if (cancelled) return;
 
         batch(() => {
+          const restoredTabs = pruneTabs({
+            tabs: validatedTabs.filter(
+              (tab) => !removedBeforeRestore.has(tab.sessionID),
+            ),
+          });
           setTabs((currentTabs) =>
             currentTabs.reduce(
               (mergedTabs, currentTab) =>
                 openTab({ tabs: mergedTabs, tab: currentTab }),
-              validatedTabs.filter(
-                (tab) => !removedBeforeRestore.has(tab.sessionID),
-              ),
+              restoredTabs,
             ),
           );
           removedBeforeRestore.clear();
@@ -221,9 +224,8 @@ function matchProject(
 async function validateRestoredTabs(api: Context, tabs: Tab[]): Promise<Tab[]> {
   const validated = await Promise.all(
     tabs.map(async (tab) => {
-      if (api.data.session.get(tab.sessionID)) return tab;
-
       try {
+        api.data.session.invalidate?.(tab.sessionID);
         await api.data.session.sync(tab.sessionID);
         return api.data.session.get(tab.sessionID) ? tab : undefined;
       } catch {

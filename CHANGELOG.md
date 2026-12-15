@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Force session sync and cache invalidation when opening or restoring tabs, and
+  refresh tracked tabs on session and message update events so a second terminal
+  sees new inputs and outputs.
+- Cap the tab strip to the `MAX_TABS` most recently active tabs while keeping the
+  active tab, and resolve child sessions to their root so subagent sessions never
+  open their own tab.
 - Show the tab bar from the first frame, with a default width, and offer the
   `+` button even when no tab is open.
 - Add the `tabBar` option (`"show"` or `"hide"`, default `"show"`) to hide the

@@ -8,6 +8,7 @@ import {
   tabStorageKey,
   terminalInstanceID,
 } from "../persistence.js";
+import { MAX_TABS } from "../tabs.js";
 import { createStorage } from "../test/fakePlugin.js";
 import { createSessionTabsController } from "./sessionTabsController.js";
 
@@ -25,6 +26,8 @@ function createApi({
   projectList = () => [{ id: "project-one", canonical: "/work/project" }],
   projectSync = vi.fn(async () => undefined),
   sessionSync = vi.fn(async () => undefined),
+  invalidate,
+  root,
 }: {
   routeSessionID?: string;
   localSessions?: Record<string, LocalSession>;
@@ -32,12 +35,39 @@ function createApi({
   projectList?: () => Array<{ id: string; canonical: string }>;
   projectSync?: ReturnType<typeof vi.fn>;
   sessionSync?: (sessionID: string) => unknown;
+  invalidate?: (sessionID: string) => void;
+  root?: (sessionID: string) => string;
 }) {
   const navigate = vi.fn();
+  const listeners = new Map<
+    string,
+    Set<(event: { data: { sessionID: string } }) => void>
+  >();
   const unsubscribeFromSessionDeleted = vi.fn();
-  let deletedListener:
-    | ((event: { data: { sessionID: string } }) => void)
-    | undefined;
+  const on = (
+    type: string,
+    listener: (event: { data: { sessionID: string } }) => void,
+  ) => {
+    let eventListeners = listeners.get(type);
+    if (!eventListeners) {
+      eventListeners = new Set();
+      listeners.set(type, eventListeners);
+    }
+    eventListeners.add(listener);
+    const removeListener = () => {
+      listeners.get(type)?.delete(listener);
+    };
+    if (type === "session.deleted") {
+      unsubscribeFromSessionDeleted.mockImplementation(removeListener);
+      return unsubscribeFromSessionDeleted;
+    }
+    return vi.fn(removeListener);
+  };
+  const emit = (type: string, sessionID: string) => {
+    for (const listener of listeners.get(type) ?? []) {
+      listener({ data: { sessionID } });
+    }
+  };
   const initialRoute: Route = routeSessionID
     ? { type: "session", sessionID: routeSessionID }
     : { type: "home" };
@@ -47,13 +77,7 @@ function createApi({
     location: { directory: "/work/project" },
     theme: {},
     data: {
-      on: (
-        _type: string,
-        listener: (event: { data: { sessionID: string } }) => void,
-      ) => {
-        deletedListener = listener;
-        return unsubscribeFromSessionDeleted;
-      },
+      on,
       session: {
         list: () => Object.values(localSessions),
         get: (sessionID: string) => localSessions[sessionID],
@@ -61,6 +85,8 @@ function createApi({
           const session = await sessionSync(sessionID);
           if (session) localSessions[sessionID] = session as LocalSession;
         },
+        invalidate,
+        root,
         status: () => "idle" as const,
         permission: { list: () => [] },
         form: { list: () => [] },
@@ -84,8 +110,9 @@ function createApi({
     api,
     navigate,
     unsubscribeFromSessionDeleted,
-    emitDeleted: (sessionID: string) =>
-      deletedListener?.({ data: { sessionID } }),
+    hasListener: (type: string) => (listeners.get(type)?.size ?? 0) > 0,
+    emitUpdate: (type: string, sessionID: string) => emit(type, sessionID),
+    emitDeleted: (sessionID: string) => emit("session.deleted", sessionID),
     setRouteSessionID: (sessionID?: string) =>
       setRoute(sessionID ? { type: "session", sessionID } : { type: "home" }),
   };
@@ -308,7 +335,8 @@ describe("session tabs controller", () => {
         ]);
         expect(controller.activeRootID()).toBe("root");
       });
-      expect(sessionSync).not.toHaveBeenCalled();
+      expect(sessionSync).toHaveBeenCalledWith("child");
+      expect(sessionSync).toHaveBeenCalledWith("root");
     } finally {
       dispose();
     }
@@ -317,9 +345,11 @@ describe("session tabs controller", () => {
   it("ignores a root resolved for a previous route", async () => {
     const childALookup = deferred<LocalSession | undefined>();
     const childBLookup = deferred<LocalSession | undefined>();
-    const sessionSync = vi.fn((sessionID: string) =>
-      sessionID === "child-a" ? childALookup.promise : childBLookup.promise,
-    );
+    const sessionSync = vi.fn((sessionID: string) => {
+      if (sessionID === "child-a") return childALookup.promise;
+      if (sessionID === "child-b") return childBLookup.promise;
+      return undefined;
+    });
     const { api, setRouteSessionID } = createApi({
       routeSessionID: "child-a",
       localSessions: {
@@ -428,17 +458,58 @@ describe("session tabs controller", () => {
     }
   });
 
-  it("does not resolve the current root again after persistence restores", async () => {
+  it("resolves the root with the host root API for a child session", async () => {
+    const invalidate = vi.fn();
+    const sessionSync = vi.fn(async () => undefined);
+    const root = vi.fn((sessionID: string) =>
+      sessionID === "child" ? "root" : sessionID,
+    );
+    const { api } = createApi({
+      routeSessionID: "child",
+      localSessions: {
+        child: { id: "child", title: "Child" },
+        root: { id: "root", title: "Root" },
+      },
+      invalidate,
+      root,
+      sessionSync,
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(controller.tabs()).toEqual([
+          expect.objectContaining({ sessionID: "root", title: "Root" }),
+        ]);
+        expect(controller.activeRootID()).toBe("root");
+      });
+      expect(controller.tabs().some((tab) => tab.sessionID === "child")).toBe(
+        false,
+      );
+      expect(invalidate).toHaveBeenCalledWith("child");
+      expect(invalidate).toHaveBeenCalledWith("root");
+      expect(sessionSync).toHaveBeenCalledWith("child");
+      expect(sessionSync).toHaveBeenCalledWith("root");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("syncs cached root sessions even after persistence restores", async () => {
     const key = tabStorageKey(
       { projectID: "project-one", path: "" },
       terminalInstanceID(),
     );
     const storage = createStorage();
-    const sessionSync = vi.fn(async () => ({
-      id: "child",
-      title: "Child",
-      parentID: "root",
-    }));
+    const sessionSync = vi.fn(async (sessionID: string) =>
+      sessionID === "child"
+        ? { id: "child", title: "Child", parentID: "root" }
+        : undefined,
+    );
     const { api } = createApi({
       routeSessionID: "child",
       localSessions: { root: { id: "root", title: "Root" } },
@@ -453,7 +524,8 @@ describe("session tabs controller", () => {
 
     try {
       await vi.waitFor(() => expect(controller.activeRootID()).toBe("root"));
-      expect(sessionSync).toHaveBeenCalledOnce();
+      expect(sessionSync).toHaveBeenCalledWith("child");
+      expect(sessionSync).toHaveBeenCalledWith("root");
 
       await vi.waitFor(() =>
         expect(
@@ -463,7 +535,6 @@ describe("session tabs controller", () => {
         ).toEqual(["root"]),
       );
 
-      expect(sessionSync).toHaveBeenCalledOnce();
       expect(controller.activeRootID()).toBe("root");
     } finally {
       dispose();
@@ -482,7 +553,9 @@ describe("session tabs controller", () => {
       ]),
     });
     const childLookup = deferred<LocalSession | undefined>();
-    const sessionSync = vi.fn(() => childLookup.promise);
+    const sessionSync = vi.fn((sessionID: string) =>
+      sessionID === "child" ? childLookup.promise : undefined,
+    );
     const { api, navigate } = createApi({
       routeSessionID: "child",
       localSessions: {
@@ -530,7 +603,9 @@ describe("session tabs controller", () => {
   it("does not open a root deleted while route resolution is pending", async () => {
     const childLookup = deferred<LocalSession | undefined>();
     const rootRead = vi.fn();
-    const sessionSync = vi.fn(() => childLookup.promise);
+    const sessionSync = vi.fn((sessionID: string) =>
+      sessionID === "child" ? childLookup.promise : undefined,
+    );
     const { api, emitDeleted } = createApi({
       routeSessionID: "child",
       localSessions: {
@@ -599,6 +674,132 @@ describe("session tabs controller", () => {
         expect(parsePersistedTabs(storage.value.entries[key])).toEqual([]),
       );
       expect(controller.tabs()).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("syncs a cached session when opening its route", async () => {
+    const invalidate = vi.fn();
+    const sessionSync = vi.fn(async () => undefined);
+    const { api } = createApi({
+      routeSessionID: "root",
+      localSessions: { root: { id: "root", title: "Root" } },
+      invalidate,
+      sessionSync,
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("root"));
+      expect(invalidate).toHaveBeenCalledWith("root");
+      expect(sessionSync).toHaveBeenCalledWith("root");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("refreshes tracked tabs on update events and unsubscribes on cleanup", async () => {
+    const invalidate = vi.fn();
+    const sessionSync = vi.fn(
+      async (_sessionID: string): Promise<LocalSession | undefined> =>
+        undefined,
+    );
+    const { api, hasListener, emitUpdate, unsubscribeFromSessionDeleted } =
+      createApi({
+        routeSessionID: "root",
+        localSessions: { root: { id: "root", title: "Root" } },
+        invalidate,
+        sessionSync,
+      });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+    let disposed = false;
+
+    try {
+      await vi.waitFor(() => expect(controller.activeRootID()).toBe("root"));
+      expect(hasListener("session.updated")).toBe(true);
+      expect(hasListener("session.renamed")).toBe(true);
+      expect(hasListener("message.updated")).toBe(true);
+
+      invalidate.mockClear();
+      sessionSync.mockClear();
+      sessionSync.mockResolvedValueOnce({ id: "root", title: "Renamed" });
+      emitUpdate("session.updated", "root");
+
+      await vi.waitFor(() =>
+        expect(controller.tabs()).toEqual([
+          expect.objectContaining({ sessionID: "root", title: "Renamed" }),
+        ]),
+      );
+      expect(invalidate).toHaveBeenCalledWith("root");
+      expect(sessionSync).toHaveBeenCalledWith("root");
+
+      dispose();
+      disposed = true;
+      expect(hasListener("session.updated")).toBe(false);
+      expect(hasListener("session.renamed")).toBe(false);
+      expect(hasListener("message.updated")).toBe(false);
+      expect(unsubscribeFromSessionDeleted).toHaveBeenCalledOnce();
+
+      sessionSync.mockClear();
+      emitUpdate("session.updated", "root");
+      await Promise.resolve();
+      expect(sessionSync).not.toHaveBeenCalled();
+    } finally {
+      if (!disposed) dispose();
+    }
+  });
+
+  it("keeps recent tabs and the opened tab when opening over the cap", async () => {
+    const key = tabStorageKey(
+      { projectID: "project-one", path: "" },
+      terminalInstanceID(),
+    );
+    const restored = Array.from({ length: MAX_TABS }, (_, index) => {
+      const id = `old-${index + 1}`;
+      return { sessionID: id, title: id, lastActiveTs: index + 1 };
+    });
+    const storage = createStorage({ [key]: persistedTabs(restored) });
+    const localSessions = Object.fromEntries([
+      ...restored.map((item) => [
+        item.sessionID,
+        { id: item.sessionID, title: item.title },
+      ]),
+      ["new-session", { id: "new-session", title: "New" }],
+    ]);
+    const { api } = createApi({
+      routeSessionID: "new-session",
+      localSessions,
+      storage,
+    });
+    let controller!: ReturnType<typeof createSessionTabsController>;
+    const dispose = createRoot((dispose) => {
+      controller = createSessionTabsController(api);
+      return dispose;
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(controller.tabs()).toHaveLength(MAX_TABS);
+        expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
+          "new-session",
+        );
+        expect(controller.tabs().map((tab) => tab.sessionID)).not.toContain(
+          "old-1",
+        );
+      });
+      expect(controller.activeRootID()).toBe("new-session");
+      expect(controller.tabs().map((tab) => tab.sessionID)).toContain(
+        `old-${MAX_TABS}`,
+      );
     } finally {
       dispose();
     }
